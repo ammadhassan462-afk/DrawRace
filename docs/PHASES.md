@@ -5,7 +5,7 @@
 | Phase | Focus | Status |
 |---|---|---|
 | 0 | Workspace setup | ☑ |
-| 1 | 2D draw pad and spline validation | ☐ |
+| 1 | 2D draw pad and spline validation | ☑ |
 | 2 | 3D track builder and first-person driving | ☐ |
 | 3 | AI bots, laps, complete race loop | ☐ |
 | 4 | Polish, assets, audio | ☐ |
@@ -17,9 +17,9 @@
 - [x] Create `src/` folder structure and initialize Git (`git init`).
 
 ## Phase 1: 2D Draw Pad & Spline Validation
-- [ ] Build `index.html`, `style.css` (`100vw/100vh`, `touch-action: none`).
-- [ ] Build `src/drawPad.js`: capture pointer events, filter points `< 18px` apart, draw smooth preview line, auto-close loop on `pointerup`.
-- [ ] Add `[Clear]` and `[Race!]` buttons with minimum-length validation.
+- [x] Build `index.html`, `style.css` (`100vw/100vh`, `touch-action: none`).
+- [x] Build `src/drawPad.js`: capture pointer events, filter points `< 18px` apart, draw smooth preview line, auto-close loop on `pointerup`.
+- [x] Add `[Clear]` and `[Race!]` buttons with minimum-length validation.
 - **Exit criteria:** you can draw smooth loops with mouse or phone touch without page scrolling.
 
 ## Phase 2: 3D Track Builder & First-Person Driving

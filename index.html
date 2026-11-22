@@ -2,12 +2,28 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
     <title>Draw Racer</title>
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <main id="draw-screen" class="screen">
+      <canvas id="draw-canvas" aria-label="Track drawing pad"></canvas>
+
+      <header class="draw-hud draw-hud--top">
+        <p id="draw-prompt" class="draw-prompt">Draw a closed loop track</p>
+        <p id="draw-hint" class="draw-hint" aria-live="polite"></p>
+      </header>
+
+      <footer class="draw-hud draw-hud--bottom">
+        <button id="btn-clear" class="btn btn--secondary" type="button">Clear</button>
+        <button id="btn-race" class="btn btn--primary" type="button" disabled>Race!</button>
+      </footer>
+    </main>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>
-
