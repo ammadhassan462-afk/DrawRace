@@ -30,6 +30,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
   - Added windowed nearest-point spline projection (`projectPointNear`), light point smoothing, ribbon fold detection (`"Track too tight, redraw"`), and close-section rejection (`"Track sections too close, redraw"`) in [`src/trackBuilder.js`](../src/trackBuilder.js), widened road to `roadHalfWidth: 11.0` (`~1.7×`) and `trackWorldSize: 420` (~22–23 s clean oval lap).
   - Updated [`src/cameraRig.js`](../src/cameraRig.js) to follow car world position & heading (no reverse flip, yaw-rate roll), updated [`src/bots.js`](../src/bots.js) to use fractional lane offsets, and switched player-bot contact to world-space proximity.
   - Replaced half-screen steering with unified keyboard (`W/S/A/D`/arrows) + multi-touch per-button pointerId controls (bottom-left `>= 72px` steer arrows, bottom-right `>= 88px` Gas & `>= 72px` Brake/Rev pedals, blur/visibility input reset) and enlarged speedometer with smooth needle & `R` reverse badge. Updated menu Help panel and all planning docs.
+- **Phase 3.6 (Arcade Physics Research & Audit):** Added [`docs/PHYSICS_RESEARCH.md`](PHYSICS_RESEARCH.md) auditing Phase 3.5 physics against SuperTuxKart concepts and defining a phased improvement plan.
+- **Phase 3.7 (Physics Foundation — Stage 1):**
+  - Updated pure [`src/playerPhysics.js`](../src/playerPhysics.js) and [`src/config.js`](../src/config.js) with steering yaw inertia, asymmetric steering centering, progressive braking, nonlinear $|v|^{1.5}$ aerodynamic coasting drag + low-speed rolling resistance, and smooth reverse-to-forward / forward-to-reverse transitions (zero jitter near zero).
+  - Added deterministic headless Node test suite [`scripts/testPhysics.mjs`](../scripts/testPhysics.mjs) (`npm run test:physics`, 8/8 test groups passing including 30/60/144 FPS independence).
+  - Added development-only live physics tuning panel [`src/devTuningPanel.js`](../src/devTuningPanel.js) (toggled via `F4` in dev, verified completely tree-shaken out of production builds).
 
 ### Planned
 - Phase 4: Polish, `.glb` car & scenery assets, and Web Audio SFX.

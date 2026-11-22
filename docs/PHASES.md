@@ -9,6 +9,8 @@
 | 2 | 3D track builder, player car, chase/hood camera rig, driving | ☑ |
 | 3 | AI bots, laps, finish screen & complete race loop | ☑ |
 | 3.5 | Manual driving, wider road, pedals & free-roam physics | ☑ |
+| 3.6 | Arcade physics research & audit (`docs/PHYSICS_RESEARCH.md`) | ☑ |
+| 3.7 | Physics Foundation — Stage 1 (yaw inertia, progressive brake, aero drag, test harness, dev tuning panel) | ☑ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 
@@ -50,6 +52,13 @@
 - [x] Add unified keyboard + multi-touch button input (`W/S/A/D`/arrows + bottom-left `>= 72px` steer buttons + bottom-right `>= 88px` Gas & `>= 72px` Brake/Rev pedals, blur/visibility cleanup) and enlarged speedometer with smooth needle + `R` badge.
 - **Exit criteria:** full manual control with no auto-steering or invisible walls, zero HUD overlap on `844×390` and `667×375`, ~20–25 s clean lap, and 0 leaks over 10 cycles.
 
+## Phase 3.7: Physics Foundation — Stage 1
+- [x] Implement steering yaw inertia (`yawAccelRate` / `yawSettleRate`) and asymmetric steering centering (`steerTurnRate` / `steerReturnRate`) in pure `src/playerPhysics.js`.
+- [x] Implement progressive braking (`brakeBaseDecel`, `brakeRampRate`, `brakeMaxMult`), nonlinear $|v|^{1.5}$ aerodynamic coasting drag + rolling resistance (`coastAeroDrag`, `coastRollDrag`), and smooth reverse-to-forward recovery (`reverseRecoveryDecel`) with zero-crossing jitter prevention.
+- [x] Add deterministic headless Node physics test harness (`scripts/testPhysics.mjs`, `npm run test:physics`).
+- [x] Add development-only live physics tuning panel (`src/devTuningPanel.js`, toggled with `F4`, verified stripped from production bundle).
+- **Exit criteria:** all 8 physics test groups pass (including 30/60/144 FPS independence within 2%), production build excludes dev panel cleanly, and existing Phase 3.5 race loop remains intact.
+
 ## Phase 4: Polish, Assets & Audio
 - [ ] Replace placeholder player and bot primitives with low-poly `.glb` cars from `public/assets/models/` (pick a blue/white-striped look for the player car, recolor via material if needed; distinct bot colors).
 - [ ] Add Start/Finish checkered arch gate and track-prop scenery (pine trees, tire stacks, grandstand via `InstancedMesh`, plus flat mountain backdrop) from `public/assets/models/`.
@@ -63,4 +72,6 @@
 - [ ] Lock Android orientation to landscape in `AndroidManifest.xml`.
 - [ ] Run `npm run build && npx cap add android && npx cap open android`.
 - [ ] Test on a real Android phone via USB debugging and profile FPS in `chrome://inspect`.
+
+
 - **Exit criteria:** lag-free 60 FPS `.apk` running offline on your Android device.

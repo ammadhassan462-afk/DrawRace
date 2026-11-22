@@ -6,7 +6,9 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:physics": "node scripts/testPhysics.mjs",
+    "test:track": "node scripts/testTrackValidation.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

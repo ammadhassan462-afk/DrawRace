@@ -29,12 +29,16 @@ export const CONFIG = {
   speedToKmh: 4.1,            // Display multiplier from world units/sec to KM/H (~180 KM/H top)
   player: {
     maxReverseSpeed: 11,      // 25% of top speed
-    reverseThreshold: 1.2,    // Speed below which brake transitions into reverse
+    reverseThreshold: 0.15,   // Forward speed below which holding brake transitions into reverse
     accelRate: 26,            // Base forward acceleration (tapers smoothly near top speed)
     accelTaper: 0.55,         // Taper factor near top speed (0..1)
-    brakeDecel: 48,           // Braking deceleration rate
+    brakeBaseDecel: 36,       // Initial progressive braking decel (world units/sec^2)
+    brakeRampRate: 0.85,      // Progressive brake buildup per second held
+    brakeMaxMult: 1.65,       // Max progressive brake multiplier (~59.4 units/sec^2)
     reverseAccel: 18,         // Reverse acceleration rate
-    coastDrag: 9.5,           // Natural coasting drag when no pedal is held
+    reverseRecoveryDecel: 64, // Snappy deceleration when pressing gas while reversing
+    coastAeroDrag: 0.032,     // Nonlinear aerodynamic coasting drag coefficient (|v|^1.5)
+    coastRollDrag: 4.2,       // Low-speed rolling resistance so car stops cleanly
     offRoadSpeedFactor: 0.45, // ~45% top speed on grass (never stops the car)
     offRoadDecel: 26,         // Smooth speed bleed when driving onto grass above off-road cap
     gripOnRoad: 11.0,         // Lateral velocity damping on asphalt (crisp)
@@ -44,7 +48,10 @@ export const CONFIG = {
     yawRateMax: 2.25,         // Peak yaw rate (rad/s)
     yawRateTopSpeedFactor: 0.68, // Eases steering down slightly near top speed
     yawRateOffRoadFactor: 0.72,  // Reduced steering authority on grass
-    steerSmoothing: 14,       // Steering input smoothing factor
+    steerTurnRate: 11.5,      // Controlled steering buildup rate when actively steering
+    steerReturnRate: 18.0,    // Faster asymmetric self-centering rate on release/reversal
+    yawAccelRate: 13.0,       // Yaw angular inertia rate toward active target yaw rate
+    yawSettleRate: 16.5,      // Yaw stabilization rate when steering is released
     maxProgressStepFraction: 0.08, // Reject single-frame t jumps larger than 8% of track
     wrongWayDotThreshold: -0.45,   // Heading dot tangent threshold for wrong-way detection
   },

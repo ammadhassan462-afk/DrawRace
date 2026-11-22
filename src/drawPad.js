@@ -140,7 +140,9 @@ export class DrawPad {
       pointCount,
       isClosed: true,
       isValid: true,
-      reason: `Track ready (${pointCount} pts)`,
+      reason: geoCheck.repaired
+        ? `Track ready — tight corners smoothed (${pointCount} pts)`
+        : `Track ready (${pointCount} pts)`,
     };
   }
 

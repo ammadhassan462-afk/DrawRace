@@ -5,6 +5,7 @@ import { buildCarMesh } from './carMesh.js';
 import { BotPool } from './bots.js';
 import { CameraRig } from './cameraRig.js';
 import { createPlayerState, stepPlayerPhysics } from './playerPhysics.js';
+import { createDevTuningPanel } from './devTuningPanel.js';
 
 // Module-scope pre-allocated scratch objects — zero allocations inside requestAnimationFrame
 const _spawnPos = new THREE.Vector3();
@@ -165,14 +166,16 @@ export class RaceScene {
     this._mapHeight = 76;
     this._initMinimap();
 
-    // 7. Dev-only F3 stats overlay (tree-shaken out of production builds)
+    // 7. Dev-only F3 stats overlay + F4 physics tuning panel (tree-shaken out of production builds)
     this._devOverlay = null;
+    this._devTuningPanel = null;
     this._devVisible = false;
     this._devFrames = 0;
     this._devFpsAccum = 0;
     this._devFps = 60;
     if (import.meta.env.DEV) {
       this._devOverlay = createDevOverlay();
+      this._devTuningPanel = createDevTuningPanel(() => this.player);
       window.__trackRacerDebug = this;
     }
 
@@ -303,6 +306,7 @@ export class RaceScene {
     this.player.speed = 0;
     this.player.yawRate = 0;
     this.player.steerValue = 0;
+    this.player.brakeHoldTime = 0;
     this.player.t = startT;
     this.player.lateralDist = 0;
     this.player.offRoadFactor = 0;
@@ -753,20 +757,25 @@ export class RaceScene {
     // Render frame
     this.renderer.render(this.scene, this.camera);
 
-    // Dev-only perf overlay update (throttled ~4x/sec)
-    if (import.meta.env.DEV && this._devOverlay) {
-      this._devFrames += 1;
-      this._devFpsAccum += rawDt;
-      if (this._devFpsAccum >= 0.25) {
-        this._devFps = Math.round(this._devFrames / this._devFpsAccum);
-        this._devFrames = 0;
-        this._devFpsAccum = 0;
-        if (this._devVisible) {
-          const info = this.renderer.info;
-          this._devOverlay.textContent =
-            `FPS: ${this._devFps}  Mode: ${this.cameraRig.getMode()}\n` +
-            `Calls: ${info.render.calls}  Tris: ${info.render.triangles}\n` +
-            `Geo: ${info.memory.geometries}  Tex: ${info.memory.textures}`;
+    // Dev-only perf overlay & tuning panel telemetry update
+    if (import.meta.env.DEV) {
+      if (this._devTuningPanel) {
+        this._devTuningPanel.update(rawDt);
+      }
+      if (this._devOverlay) {
+        this._devFrames += 1;
+        this._devFpsAccum += rawDt;
+        if (this._devFpsAccum >= 0.25) {
+          this._devFps = Math.round(this._devFrames / this._devFpsAccum);
+          this._devFrames = 0;
+          this._devFpsAccum = 0;
+          if (this._devVisible) {
+            const info = this.renderer.info;
+            this._devOverlay.textContent =
+              `FPS: ${this._devFps}  Mode: ${this.cameraRig.getMode()}\n` +
+              `Calls: ${info.render.calls}  Tris: ${info.render.triangles}\n` +
+              `Geo: ${info.memory.geometries}  Tex: ${info.memory.textures}`;
+          }
         }
       }
     }
@@ -799,6 +808,10 @@ export class RaceScene {
     if (this._devOverlay && this._devOverlay.parentNode) {
       this._devOverlay.parentNode.removeChild(this._devOverlay);
       this._devOverlay = null;
+    }
+    if (this._devTuningPanel) {
+      this._devTuningPanel.dispose();
+      this._devTuningPanel = null;
     }
     if (import.meta.env.DEV && window.__trackRacerDebug === this) {
       window.__trackRacerDebug = null;

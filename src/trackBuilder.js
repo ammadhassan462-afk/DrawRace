@@ -25,13 +25,13 @@ function onSegment2D(ax, ay, bx, by, px, py) {
 
 function segmentsIntersect2D(a, b, c, d) {
   const ax = a.x;
-  const ay = a.y !== undefined ? a.y : a.z;
+  const ay = a.z !== undefined ? a.z : a.y;
   const bx = b.x;
-  const by = b.y !== undefined ? b.y : b.z;
+  const by = b.z !== undefined ? b.z : b.y;
   const cx = c.x;
-  const cy = c.y !== undefined ? c.y : c.z;
+  const cy = c.z !== undefined ? c.z : c.y;
   const dx = d.x;
-  const dy = d.y !== undefined ? d.y : d.z;
+  const dy = d.z !== undefined ? d.z : d.y;
 
   const d1 = cross2D(cx, cy, dx, dy, ax, ay);
   const d2 = cross2D(cx, cy, dx, dy, bx, by);
@@ -112,51 +112,213 @@ export function normalizePointsToWorld(points2D, worldSize = CONFIG.trackWorldSi
 }
 
 /**
- * Light closed-loop Laplacian smoothing pass on normalized world points
- * to remove hand-drawn jitter and prevent false micro-folds on wider roads.
+ * Trim tiny closure-tail overshoot (1-3 points) when the player draws slightly past
+ * the start dot before releasing pointerup, preventing false self-intersections at the seam.
  */
-function smoothClosedPoints(points, passes = CONFIG.trackSmoothPasses) {
-  let curr = points;
-  const n = curr.length;
-  if (n < 4 || passes <= 0) return curr;
-
-  for (let pass = 0; pass < passes; pass += 1) {
-    const next = new Array(n);
-    for (let i = 0; i < n; i += 1) {
-      const prevPt = curr[(i - 1 + n) % n];
-      const currPt = curr[i];
-      const nextPt = curr[(i + 1) % n];
-      next[i] = new THREE.Vector3(
-        prevPt.x * 0.2 + currPt.x * 0.6 + nextPt.x * 0.2,
-        0,
-        prevPt.z * 0.2 + currPt.z * 0.6 + nextPt.z * 0.2,
-      );
-    }
-    curr = next;
+function repairClosureOvershoot(points2D) {
+  if (!hasSelfIntersection(points2D) || points2D.length <= 12) {
+    return { points: points2D, trimmed: false };
   }
-  return curr;
+
+  for (let trimEnd = 1; trimEnd <= 3; trimEnd += 1) {
+    if (points2D.length - trimEnd < 10) break;
+    const candidate = points2D.slice(0, points2D.length - trimEnd);
+    if (!hasSelfIntersection(candidate)) {
+      return { points: candidate, trimmed: true };
+    }
+  }
+
+  for (let trimStart = 1; trimStart <= 2; trimStart += 1) {
+    if (points2D.length - trimStart < 10) break;
+    const candidate = points2D.slice(trimStart);
+    if (!hasSelfIntersection(candidate)) {
+      return { points: candidate, trimmed: true };
+    }
+  }
+
+  return { points: points2D, trimmed: false };
 }
 
 /**
- * Validate a drawn 2D loop for:
- *  1. Self-intersection ("Track crosses itself, redraw")
- *  2. Inner-edge ribbon folding on tight turns ("Track too tight, redraw")
- *  3. Non-adjacent road sections closer than 2*(roadHalfWidth+curbWidth)+margin ("Track sections too close, redraw")
- *
- * @param {Array<{ x: number, y?: number, z?: number }>} points2D
- * @returns {{ ok: boolean, reason: string }}
+ * Resample a closed 2D/XZ polygon uniformly by arc length so CatmullRomCurve3
+ * never suffers overshoot spikes from uneven drawing speed or closing gaps.
  */
-export function validateTrackGeometry(points2D) {
-  if (hasSelfIntersection(points2D)) {
-    return { ok: false, reason: 'Track crosses itself, redraw' };
+function resampleClosedLoop(worldPoints, targetCount) {
+  const n = worldPoints.length;
+  if (n < 3) return worldPoints;
+
+  const cumLen = new Float64Array(n + 1);
+  cumLen[0] = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = worldPoints[i];
+    const b = worldPoints[(i + 1) % n];
+    cumLen[i + 1] = cumLen[i] + Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const totalLen = cumLen[n];
+  if (totalLen < 1e-4) return worldPoints;
+
+  const out = new Array(targetCount);
+  let seg = 0;
+  for (let k = 0; k < targetCount; k += 1) {
+    const targetDist = (k / targetCount) * totalLen;
+    while (seg < n - 1 && cumLen[seg + 1] < targetDist) {
+      seg += 1;
+    }
+    const segStart = cumLen[seg];
+    const segLen = Math.max(cumLen[seg + 1] - segStart, 1e-6);
+    const u = (targetDist - segStart) / segLen;
+    const a = worldPoints[seg];
+    const b = worldPoints[(seg + 1) % n];
+    out[k] = new THREE.Vector3(a.x + (b.x - a.x) * u, 0, a.z + (b.z - a.z) * u);
+  }
+  return out;
+}
+
+/**
+ * Compute local turning radius at vertex i of a closed XZ loop using circumradius.
+ * Straight segments return Infinity; 180-deg spikes return 0.
+ */
+function localTurnRadius(prev, curr, next) {
+  const ax = curr.x - prev.x;
+  const az = curr.z - prev.z;
+  const bx = next.x - curr.x;
+  const bz = next.z - curr.z;
+  const cx = next.x - prev.x;
+  const cz = next.z - prev.z;
+
+  const a = Math.hypot(ax, az);
+  const b = Math.hypot(bx, bz);
+  const c = Math.hypot(cx, cz);
+  if (a < 1e-5 || b < 1e-5) return 0;
+
+  const cross = Math.abs(ax * bz - az * bx);
+  const dot = ax * bx + az * bz;
+  if (cross < 1e-5) {
+    return dot >= 0 ? Infinity : 0;
+  }
+  return (a * b * c) / (2 * cross);
+}
+
+/**
+ * Adaptive local curvature repair: relaxes ONLY vertices whose local turning radius
+ * is tighter than `minSafeRadius` (and their 1-ring neighbors with half weight),
+ * leaving straightaways and well-shaped curves untouched.
+ */
+function adaptiveRepairTightTurns(points, minSafeRadius, maxPasses = 28) {
+  const n = points.length;
+  let curr = points.map((p) => p.clone());
+  let repaired = false;
+
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const weights = new Float32Array(n);
+    let anyTight = false;
+
+    for (let i = 0; i < n; i += 1) {
+      const prev = curr[(i - 1 + n) % n];
+      const p = curr[i];
+      const next = curr[(i + 1) % n];
+      const radius = localTurnRadius(prev, p, next);
+
+      if (radius < minSafeRadius) {
+        anyTight = true;
+        const severity = Math.min(1, (minSafeRadius - radius) / minSafeRadius);
+        const w = 0.18 + 0.16 * severity; // up to 0.34 per neighbor
+        if (w > weights[i]) weights[i] = w;
+        const nPrev = (i - 1 + n) % n;
+        const nNext = (i + 1) % n;
+        if (w * 0.5 > weights[nPrev]) weights[nPrev] = w * 0.5;
+        if (w * 0.5 > weights[nNext]) weights[nNext] = w * 0.5;
+      }
+    }
+
+    if (!anyTight) break;
+    repaired = true;
+
+    const nextPts = new Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const w = weights[i];
+      if (w <= 0) {
+        nextPts[i] = curr[i];
+      } else {
+        const prev = curr[(i - 1 + n) % n];
+        const p = curr[i];
+        const next = curr[(i + 1) % n];
+        nextPts[i] = new THREE.Vector3(
+          prev.x * w + p.x * (1 - 2 * w) + next.x * w,
+          0,
+          prev.z * w + p.z * (1 - 2 * w) + next.z * w,
+        );
+      }
+    }
+    curr = nextPts;
   }
 
-  const worldPoints = smoothClosedPoints(
-    normalizePointsToWorld(points2D, CONFIG.trackWorldSize),
-    CONFIG.trackSmoothPasses,
-  );
+  return { points: curr, repaired };
+}
+
+/**
+ * Gently separate non-adjacent control points that are closer than `minClearance`
+ * so nearby parallel lanes don't overlap, while preserving overall track layout.
+ */
+function repairCloseSections(points, minClearance, maxPasses = 10) {
+  const n = points.length;
+  let curr = points.map((p) => p.clone());
+  let repaired = false;
+
+  let totalLen = 0;
+  for (let i = 0; i < n; i += 1) {
+    const a = curr[i];
+    const b = curr[(i + 1) % n];
+    totalLen += Math.hypot(b.x - a.x, b.z - a.z);
+  }
+  const avgSeg = totalLen / Math.max(n, 1);
+  const skip = Math.max(3, Math.ceil((minClearance * 1.55) / Math.max(avgSeg, 0.1)));
+  const minClearSq = minClearance * minClearance;
+
+  for (let pass = 0; pass < maxPasses; pass += 1) {
+    const dxArr = new Float32Array(n);
+    const dzArr = new Float32Array(n);
+    let anyClose = false;
+
+    for (let i = 0; i < n; i += 1) {
+      for (let j = i + skip; j < n; j += 1) {
+        if (n - (j - i) < skip) continue;
+        const dx = curr[j].x - curr[i].x;
+        const dz = curr[j].z - curr[i].z;
+        const dSq = dx * dx + dz * dz;
+        if (dSq < minClearSq && dSq > 1e-6) {
+          anyClose = true;
+          const dist = Math.sqrt(dSq);
+          const push = Math.min(3.5, (minClearance - dist) * 0.28);
+          const nx = dx / dist;
+          const nz = dz / dist;
+          dxArr[i] -= nx * push;
+          dzArr[i] -= nz * push;
+          dxArr[j] += nx * push;
+          dzArr[j] += nz * push;
+        }
+      }
+    }
+
+    if (!anyClose) break;
+    repaired = true;
+
+    for (let i = 0; i < n; i += 1) {
+      curr[i].x += dxArr[i];
+      curr[i].z += dzArr[i];
+    }
+  }
+
+  return { points: curr, repaired };
+}
+
+/**
+ * Check sampled spline ribbon for true folds (inner edge moving backward)
+ * and non-adjacent asphalt overlap.
+ */
+function inspectSampledRibbon(worldPoints) {
   const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
-  const segCount = Math.min(200, CONFIG.trackSamples);
+  const segCount = CONFIG.trackSamples;
   const spaced = curve.getSpacedPoints(segCount);
 
   const halfTotal = CONFIG.roadHalfWidth + CONFIG.curbWidth;
@@ -182,7 +344,8 @@ export function validateTrackGeometry(points2D) {
     totalLen += Math.hypot(stepNext.x - curr.x, stepNext.z - curr.z);
   }
 
-  // 1. Fold check: adjacent outer/inner ribbon edges must both advance forward along the tangent
+  // 1. Fold check (strict <= 0: true inverted/folded quad only)
+  const foldIndices = [];
   for (let i = 0; i < segCount; i += 1) {
     const j = (i + 1) % segCount;
     const p0 = spaced[i];
@@ -203,32 +366,171 @@ export function validateTrackGeometry(points2D) {
 
     const dotR = (r1x - r0x) * avgTx + (r1z - r0z) * avgTz;
     const dotL = (l1x - l0x) * avgTx + (l1z - l0z) * avgTz;
-    if (dotR <= 0.05 || dotL <= 0.05) {
-      return { ok: false, reason: 'Track too tight, redraw' };
+    if (dotR <= 0 || dotL <= 0) {
+      foldIndices.push(i);
     }
   }
+  if (foldIndices.length > 0) {
+    return { ok: false, code: 'FOLD', foldIndices, segCount };
+  }
 
-  // 2. Non-adjacent section clearance check (prevents overlapping roads & ambiguous projection)
-  const minClearance = 2 * halfTotal + CONFIG.minSectionClearanceMargin;
+  // 2. Non-adjacent asphalt overlap check (allow curbs to touch gently, reject overlapping asphalt)
+  const minClearance = 2 * CONFIG.roadHalfWidth + 1.0;
   const minClearanceSq = minClearance * minClearance;
   const segLen = totalLen / segCount;
-  const skipSamples = Math.max(4, Math.ceil((minClearance * 1.75) / Math.max(segLen, 0.1)));
+  const skipSamples = Math.max(5, Math.ceil((minClearance * 1.65) / Math.max(segLen, 0.1)));
 
   for (let i = 0; i < segCount; i += 1) {
     const pi = spaced[i];
     for (let j = i + skipSamples; j < segCount; j += 1) {
-      // Also respect wrap-around arc distance
       if (segCount - (j - i) < skipSamples) continue;
       const pj = spaced[j];
       const dx = pj.x - pi.x;
       const dz = pj.z - pi.z;
       if (dx * dx + dz * dz < minClearanceSq) {
-        return { ok: false, reason: 'Track sections too close, redraw' };
+        return { ok: false, code: 'OVERLAP' };
       }
     }
   }
 
-  return { ok: true, reason: '' };
+  return { ok: true, code: 'OK' };
+}
+
+/**
+ * Repair-first track preparation pipeline shared by both DrawPad validation and 3D buildTrack.
+ * Preserves the player's creative layout while locally smoothing tight kinks, trimming minor
+ * closure overshoots, and gently separating close parallel lanes before ever rejecting.
+ *
+ * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ * @returns {{ ok: boolean, repaired: boolean, reason: string, worldPoints: THREE.Vector3[] | null }}
+ */
+export function prepareTrackPoints(points2D) {
+  // 1. Repair minor closure-tail overshoot before checking true self-intersection
+  const closure = repairClosureOvershoot(points2D);
+  if (hasSelfIntersection(closure.points)) {
+    return {
+      ok: false,
+      repaired: false,
+      reason: 'Track crosses itself — draw a non-crossing loop',
+      worldPoints: null,
+    };
+  }
+
+  const halfTotal = CONFIG.roadHalfWidth + CONFIG.curbWidth;
+  // Control-polygon radius margin so CatmullRom interpolation never dips below halfTotal
+  const minSafeRadius = halfTotal * 1.6;
+  const targetClearance = 2 * CONFIG.roadHalfWidth + 2.5;
+  const scalesToTry = [
+    CONFIG.trackWorldSize,
+    Math.round(CONFIG.trackWorldSize * 1.24),
+    Math.round(CONFIG.trackWorldSize * 1.42),
+  ];
+
+  let lastCode = 'FOLD';
+
+  for (let sIdx = 0; sIdx < scalesToTry.length; sIdx += 1) {
+    const worldSize = scalesToTry[sIdx];
+    const normalized = normalizePointsToWorld(closure.points, worldSize);
+
+    // Uniform arc-length resampling eliminates uneven finger-speed overshoot & closure kinks
+    const controlCount = Math.max(36, Math.min(72, Math.round(normalized.length * 1.35)));
+    const resampled = resampleClosedLoop(normalized, controlCount);
+
+    // Adaptive local repair only where curvature is tight (preserves straights & good bends)
+    const tightRes = adaptiveRepairTightTurns(resampled, minSafeRadius, 60);
+    // Gentle separation only where non-adjacent lanes come too close
+    const closeRes = repairCloseSections(tightRes.points, targetClearance, 12);
+    let finalPts = closeRes.repaired
+      ? adaptiveRepairTightTurns(closeRes.points, minSafeRadius, 24).points
+      : closeRes.points;
+
+    let targetedRepair = false;
+
+    // Targeted local relaxation on any remaining folded CatmullRom spline segments
+    for (let fixIter = 0; fixIter < 10; fixIter += 1) {
+      if (hasSelfIntersection(finalPts)) {
+        lastCode = 'CROSS';
+        break;
+      }
+
+      const check = inspectSampledRibbon(finalPts);
+      if (check.ok) {
+        const wasRepaired =
+          closure.trimmed || tightRes.repaired || closeRes.repaired || targetedRepair || sIdx > 0;
+        return {
+          ok: true,
+          repaired: wasRepaired,
+          reason: wasRepaired ? 'Track ready (tight corners smoothed)' : '',
+          worldPoints: finalPts,
+        };
+      }
+
+      lastCode = check.code;
+      if (check.code === 'FOLD' && check.foldIndices && check.foldIndices.length > 0) {
+        targetedRepair = true;
+        const n = finalPts.length;
+        const weights = new Float32Array(n);
+        for (let k = 0; k < check.foldIndices.length; k += 1) {
+          const ctrlIdx = Math.floor((check.foldIndices[k] / check.segCount) * n) % n;
+          for (let off = -2; off <= 2; off += 1) {
+            const idx = (ctrlIdx + off + n) % n;
+            const w = off === 0 ? 0.34 : Math.abs(off) === 1 ? 0.24 : 0.12;
+            if (w > weights[idx]) weights[idx] = w;
+          }
+        }
+        const nextPts = new Array(n);
+        for (let i = 0; i < n; i += 1) {
+          const w = weights[i];
+          if (w <= 0) {
+            nextPts[i] = finalPts[i];
+          } else {
+            const prev = finalPts[(i - 1 + n) % n];
+            const p = finalPts[i];
+            const next = finalPts[(i + 1) % n];
+            nextPts[i] = new THREE.Vector3(
+              prev.x * w + p.x * (1 - 2 * w) + next.x * w,
+              0,
+              prev.z * w + p.z * (1 - 2 * w) + next.z * w,
+            );
+          }
+        }
+        finalPts = nextPts;
+      } else if (check.code === 'OVERLAP') {
+        const sep = repairCloseSections(finalPts, targetClearance + 1.5, 6);
+        if (!sep.repaired) break;
+        targetedRepair = true;
+        finalPts = sep.points;
+      } else {
+        break;
+      }
+    }
+  }
+
+  if (lastCode === 'OVERLAP') {
+    return {
+      ok: false,
+      repaired: false,
+      reason: 'Two track sections overlap — leave a little space between lanes',
+      worldPoints: null,
+    };
+  }
+
+  return {
+    ok: false,
+    repaired: false,
+    reason: 'Sharp corner couldn\'t be smoothed — round out the sharpest spike',
+    worldPoints: null,
+  };
+}
+
+/**
+ * Validate a drawn 2D loop using the repair-first pipeline.
+ * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ * @returns {{ ok: boolean, repaired: boolean, reason: string }}
+ */
+export function validateTrackGeometry(points2D) {
+  const res = prepareTrackPoints(points2D);
+  return { ok: res.ok, repaired: res.repaired, reason: res.reason };
 }
 
 /**
@@ -647,10 +949,8 @@ function buildStartArchMesh(origin, tangent) {
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
  */
 export function buildTrack(points2D) {
-  const worldPoints = smoothClosedPoints(
-    normalizePointsToWorld(points2D, CONFIG.trackWorldSize),
-    CONFIG.trackSmoothPasses,
-  );
+  const prepared = prepareTrackPoints(points2D);
+  const worldPoints = prepared.worldPoints || normalizePointsToWorld(points2D, CONFIG.trackWorldSize);
   const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
   const length = curve.getLength();
 
