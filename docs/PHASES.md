@@ -7,7 +7,7 @@
 | 0 | Workspace setup & asset pipeline | ☑ |
 | 1 | Main menu, 2D draw pad, spline validation & mockup restyle | ☑ |
 | 2 | 3D track builder, player car, chase/hood camera rig, driving | ☑ |
-| 3 | AI bots, laps, finish screen & complete race loop | ☐ |
+| 3 | AI bots, laps, finish screen & complete race loop | ☑ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 
@@ -33,11 +33,12 @@
 - **Exit criteria:** drawing any loop and hitting **Race!** drops you behind your car on a flat, glitch-free 3D road you can drive around at 60 FPS in either chase or hood view.
 
 ## Phase 3: AI Bots, Laps & Complete Race Loop
-- [ ] Build `src/bots.js`: spawn 4 low-poly placeholder bot cars moving along `t` at varied speeds with sinusoidal weaving and simple bump slowdown.
-- [ ] Wire `src/main.js` state machine: `MENU → DRAW → COUNTDOWN → RACE → FINISH`.
-- [ ] Add HUD: vertical `3-2-1-GO!` countdown over chase-cam grid, lap counter (3 laps), live race position (`POS 2/5` yellow numeral), speedometer arc gauge, and 2D mini-map overlay.
-- [ ] Add Finish screen: trophy, placement ribbon (podium + non-podium variants), total time, capped 2D confetti for top 3 only, **Race Again**, and **Draw New Track**.
-- [ ] Add proper `.dispose()` cleanup when returning to `DRAW`.
+- [x] Refactor placeholder car into `buildCarMesh(colorHex)` (`src/carMesh.js`) merging all parts into 1 `BufferGeometry` with vertex colors (1 draw call per car) and build Start/Finish arch gate as 1 merged mesh.
+- [x] Build `src/bots.js`: spawn 4 low-poly merged bot cars (red, yellow, green, white) moving along monotonic `progress` at seeded speeds `[0.80, 0.97]` with sinusoidal weaving, bump avoidance, and player-vs-bot bump slowdown/nudge/shake.
+- [x] Wire `src/main.js` state machine: `MENU → DRAW → COUNTDOWN → RACE → FINISH`.
+- [x] Add HUD: vertical `3-2-1-GO!` countdown over chase-cam grid, lap counter (3 laps), live race position (`POS n/5` yellow numeral), speedometer arc gauge, small exit button, and pre-rendered 2D mini-map overlay.
+- [x] Add Finish screen: trophy (top 3) / checkered flag (4th–5th), placement ribbon variants, `mm:ss.xx` total time, capped 72-particle 2D confetti for top 3 only (4 s), slow orbit camera, **Race Again**, and **Draw New Track**.
+- [x] Add proper `.dispose()` cleanup across all geometries, materials, textures, confetti loop, and listeners (verified 0 growth over 10 cycles).
 - **Exit criteria:** full playable loop from title menu → drawing a track → crossing the finish line → starting a new track.
 
 ## Phase 4: Polish, Assets & Audio

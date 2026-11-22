@@ -273,41 +273,79 @@
       </footer>
     </main>
 
-    <!-- RACE STATE (Phase 2: driving, camera toggle, steering indicators, speedometer, Back to Draw) -->
+    <!-- RACE STATE (COUNTDOWN -> RACE -> FINISH) -->
     <section id="race-screen" class="screen race-screen" aria-label="3D Race" hidden>
       <canvas id="race-canvas" aria-label="3D Race Track"></canvas>
 
-      <div class="race-hud race-hud--top">
-        <button id="btn-race-back" class="btn btn--secondary race-btn-back" type="button">
-          &larr; Back to Draw
-        </button>
-
-        <button
-          id="btn-camera-toggle"
-          class="race-cam-btn"
-          type="button"
-          aria-label="Toggle camera (Chase / Hood)"
-          title="Toggle camera (C)"
-        >
-          <svg
-            class="race-cam-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+      <!-- Top HUD row: Exit + LAP (left), Mini-map (center), POS + Camera (right) -->
+      <div id="race-hud-top" class="race-hud race-hud--top">
+        <div class="race-hud-left">
+          <button
+            id="btn-race-exit"
+            class="race-icon-btn"
+            type="button"
+            aria-label="Exit to Draw Track"
+            title="Exit to Draw Track"
           >
-            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
-            <circle cx="12" cy="13" r="3" />
-          </svg>
-          <span id="camera-mode-label" class="race-cam-label">CHASE</span>
-        </button>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+
+          <div id="hud-lap-pill" class="hud-pill hud-pill--lap">
+            <span class="hud-pill-label">LAP</span>
+            <span class="hud-pill-val"><span id="hud-lap-num" class="hud-accent">1</span>/3</span>
+          </div>
+        </div>
+
+        <div id="hud-minimap-wrap" class="minimap-wrap" aria-hidden="true">
+          <canvas id="minimap-canvas" class="minimap-canvas"></canvas>
+        </div>
+
+        <div class="race-hud-right">
+          <div id="hud-pos-pill" class="hud-pill hud-pill--pos">
+            <span class="hud-pill-label">POS</span>
+            <span class="hud-pill-val"><span id="hud-pos-num" class="hud-accent">5</span>/5</span>
+          </div>
+
+          <button
+            id="btn-camera-toggle"
+            class="race-cam-btn"
+            type="button"
+            aria-label="Toggle camera (Chase / Hood)"
+            title="Toggle camera (C)"
+          >
+            <svg
+              class="race-cam-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+              <circle cx="12" cy="13" r="3" />
+            </svg>
+            <span id="camera-mode-label" class="race-cam-label">CHASE</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- COUNTDOWN vertical stack (3 / 2 / 1 / GO!) -->
+      <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
+        <div class="countdown-stack">
+          <span id="cd-3" class="cd-step cd-step--3">3</span>
+          <span id="cd-2" class="cd-step cd-step--2">2</span>
+          <span id="cd-1" class="cd-step cd-step--1">1</span>
+          <span id="cd-go" class="cd-step cd-step--go">GO!</span>
+        </div>
       </div>
 
       <!-- Bottom-left translucent steering arrow indicators (visual feedback; whole halves steer) -->
-      <div class="steer-indicators" aria-hidden="true">
+      <div id="steer-indicators" class="steer-indicators" aria-hidden="true">
         <div id="steer-ind-left" class="steer-ind">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
             <polyline points="15 18 9 12 15 6" />
@@ -321,7 +359,7 @@
       </div>
 
       <!-- Bottom-right speedometer arc + KM/H -->
-      <div class="speedo" aria-label="Speedometer">
+      <div id="hud-speedo" class="speedo" aria-label="Speedometer">
         <svg class="speedo-arc" viewBox="0 0 120 120" aria-hidden="true">
           <circle class="speedo-track" cx="60" cy="60" r="50" />
           <circle id="speedo-fill" class="speedo-fill" cx="60" cy="60" r="50" />
@@ -329,6 +367,79 @@
         <div class="speedo-readout">
           <span class="speedo-unit">KM/H</span>
           <span id="speedo-value" class="speedo-value">0</span>
+        </div>
+      </div>
+
+      <!-- FINISH overlay (trophy for top 3, flag for 4th/5th, ribbon, total time, top-3 confetti) -->
+      <div id="finish-overlay" class="finish-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-place-text" hidden>
+        <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
+
+        <div class="finish-card">
+          <!-- Trophy emblem (shown for 1st, 2nd, 3rd) -->
+          <div id="finish-emblem-trophy" class="finish-emblem" aria-hidden="true">
+            <svg viewBox="0 0 120 96" class="finish-trophy-svg">
+              <!-- Laurel arcs -->
+              <path d="M24 72 C12 56, 14 34, 28 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
+              <path d="M96 72 C108 56, 106 34, 92 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
+              <!-- Cup handles -->
+              <path d="M36 22 C20 22, 20 46, 38 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
+              <path d="M84 22 C100 22, 100 46, 82 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
+              <!-- Cup body -->
+              <path d="M36 14 H84 V40 C84 56, 72 64, 60 64 C48 64, 36 56, 36 40 Z" fill="#F8C808" stroke="#B87400" stroke-width="3" />
+              <path d="M44 18 H54 V46 C48 44, 44 38, 44 30 Z" fill="#FFF3A8" opacity="0.6" />
+              <!-- Stem & base -->
+              <rect x="54" y="64" width="12" height="14" fill="#D89200" />
+              <rect x="40" y="78" width="40" height="10" rx="4" fill="#F8B808" stroke="#B87400" stroke-width="2.5" />
+            </svg>
+          </div>
+
+          <!-- Flag emblem (shown for 4th, 5th — no trophy) -->
+          <div id="finish-emblem-flag" class="finish-emblem" aria-hidden="true" hidden>
+            <svg viewBox="0 0 96 84" class="finish-flag-svg">
+              <line x1="22" y1="76" x2="22" y2="12" stroke="#E8F4FF" stroke-width="5" stroke-linecap="round" />
+              <rect x="25" y="14" width="56" height="36" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="3" />
+              <rect x="27" y="16" width="13" height="11" fill="#122038" />
+              <rect x="53" y="16" width="13" height="11" fill="#122038" />
+              <rect x="40" y="27" width="13" height="11" fill="#122038" />
+              <rect x="66" y="27" width="13" height="11" fill="#122038" />
+              <rect x="27" y="38" width="13" height="10" fill="#122038" />
+              <rect x="53" y="38" width="13" height="10" fill="#122038" />
+            </svg>
+          </div>
+
+          <!-- Placement ribbon (gold for top 3, cool blue-silver for 4th/5th) -->
+          <div id="finish-ribbon" class="finish-ribbon">
+            <span id="finish-place-text" class="finish-place-text">1st PLACE!</span>
+          </div>
+
+          <!-- Total race time -->
+          <div class="finish-time">
+            <svg class="finish-time-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="13" r="8" />
+              <path d="M12 9v4l2.5 1.5" />
+              <path d="M9 2h6" />
+            </svg>
+            <span>Total Time: <strong id="finish-time-value">00:00.00</strong></span>
+          </div>
+
+          <!-- Actions: Race Again + Draw New Track -->
+          <div class="finish-actions">
+            <button id="btn-race-again" class="btn btn--primary finish-btn" type="button">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M3 12a9 9 0 1 0 3-6.7L3 8" />
+                <path d="M3 3v5h5" />
+              </svg>
+              <span>Race Again</span>
+            </button>
+
+            <button id="btn-draw-new" class="btn btn--light finish-btn" type="button">
+              <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
+                <path d="m15 5 4 4" />
+              </svg>
+              <span>Draw New Track</span>
+            </button>
+          </div>
         </div>
       </div>
     </section>

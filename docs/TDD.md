@@ -16,23 +16,25 @@ index.html / style.css
    ├── config.js       (central tunable constants: track, physics, camera, world)
    ├── menu.js         (title screen, Settings sound toggle, Help overlay)
    ├── drawPad.js      (2D canvas + closed-loop & self-intersection validation)
-   ├── trackBuilder.js (spline + flat ribbon geometry + procedural textures)
-   ├── cameraRig.js    (chase/hood camera rig, smoothing, roll/FOV, persistence)
-   ├── raceScene.js    (renderer, sky, ground, lights, player car, steering, F3 dev overlay)
-   ├── bots.js         (AI)
+   ├── carMesh.js      (merged 1-draw-call vertex-colored placeholder car factory)
+   ├── trackBuilder.js (spline + flat ribbon geometry + merged start arch + procedural textures)
+   ├── cameraRig.js    (chase/hood camera rig, smoothing, roll/FOV, shake, finish orbit, persistence)
+   ├── raceScene.js    (renderer, sky, ground, lights, player car, bots, steering, mini-map, F3 dev overlay)
+   ├── bots.js         (4-bot AI pool, seeded speeds, sinusoidal weaving, bump avoidance)
    └── audio.js        (Web Audio)
 ```
 
 | Module | Responsibility |
 |---|---|
-| `main.js` | Top-level state machine `MENU → DRAW → COUNTDOWN → RACE → FINISH`; wires modules; cleanup on return to `DRAW` |
-| `config.js` | Single `CONFIG` object of tunable track, driving, camera, and daytime world constants |
+| `main.js` | Top-level state machine `MENU → DRAW → COUNTDOWN → RACE → FINISH`; wires modules; capped 2D confetti; cleanup on return to `DRAW` |
+| `config.js` | Single `CONFIG` object of tunable track, grid, driving, bot, collision, camera, confetti, and world constants |
 | `menu.js` | Title menu (logo, Play, Settings sound on/off, Help overlay) |
 | `drawPad.js` | Pointer capture, distance filtering (`18px`), closed-loop & self-intersection validation (`>= 12` pts), neon blue stroke preview |
-| `trackBuilder.js` | 2D points → `CatmullRomCurve3` → flat road ribbon + merged curbs `BufferGeometry` + procedural 512px textures + zero-alloc `getPointAt`/`getTangentAt`/`getLateralAt` |
-| `cameraRig.js` | Third-person chase cam (default) + first-person hood cam toggle (`C` key / HUD button), smoothed follow, FOV boost, roll, `trackracer:camera` persistence |
-| `raceScene.js` | Three.js renderer (DPR cap `1.5`, no shadows), daytime sky, ground, lights, placeholder player car mesh, spline movement, whole-half touch + keyboard steering, arrow indicator highlight state, off-road slowdown, `webglcontextlost`/`restored`, dev-only `F3` stats overlay |
-| `bots.js` | Bot pool, spline progression, sinusoidal weaving, bump slowdown |
+| `carMesh.js` | `buildCarMesh(colorHex)` merging all car primitives into 1 `BufferGeometry` with vertex colors + shared `MeshLambertMaterial` (1 draw call/car) |
+| `trackBuilder.js` | 2D points → `CatmullRomCurve3` → flat road ribbon + merged curbs + merged start arch `BufferGeometry` + procedural 512px textures + zero-alloc `getPointAt`/`getTangentAt`/`getLateralAt` |
+| `cameraRig.js` | Third-person chase cam (default) + first-person hood cam toggle (`C` key / HUD button), smoothed follow, FOV boost, roll, bump shake, finish orbit, `trackracer:camera` persistence |
+| `raceScene.js` | Three.js renderer (DPR cap `1.5`, no shadows), daytime sky/fog/lights, monotonic `progress` race loop (`COUNTDOWN → RACE → FINISH`), player-vs-bot contact, pre-allocated insertion-sort ranking, pre-rendered 2D mini-map, `webglcontextlost`/`restored`, dev-only `F3` stats overlay |
+| `bots.js` | 4 merged bot cars (red/yellow/green/white), staggered grid start, seeded speeds `[0.80, 0.97]`, sinusoidal weaving, bump avoidance |
 | `audio.js` | Procedural engine hum, countdown beeps, lap chime, bump, finish SFX |
 
 ## 3. Track Pipeline

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CONFIG } from './config.js';
 
 // Pre-allocated scratch vectors for zero-allocation runtime spline queries
@@ -440,6 +441,87 @@ function buildStartStripMesh(origin, tangent, lateral, texture) {
 }
 
 /**
+ * Build the Start/Finish Arch Gate at t = 0 as ONE merged BufferGeometry with vertex colors (1 draw call).
+ * Two steel-gray pillars flanking the road + overhead arcade-blue banner with checkered ends.
+ */
+function buildStartArchMesh(origin, tangent) {
+  const spanHalf = CONFIG.roadHalfWidth + CONFIG.curbWidth + 0.9;
+  const pillarHeight = 7.4;
+  const bannerY = 6.2;
+  const bannerHeight = 1.7;
+  const bannerDepth = 0.55;
+  const tmpColor = new THREE.Color();
+
+  const parts = [];
+  function addBox(w, h, d, hex, x, y, z) {
+    const raw = new THREE.BoxGeometry(w, h, d);
+    const geo = raw.toNonIndexed();
+    raw.dispose();
+    geo.deleteAttribute('uv');
+    geo.translate(x, y, z);
+    const count = geo.attributes.position.count;
+    const colors = new Float32Array(count * 3);
+    tmpColor.setHex(hex);
+    for (let i = 0; i < count; i += 1) {
+      colors[i * 3] = tmpColor.r;
+      colors[i * 3 + 1] = tmpColor.g;
+      colors[i * 3 + 2] = tmpColor.b;
+    }
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    parts.push(geo);
+  }
+
+  // Left & right pillars + concrete bases
+  addBox(0.75, pillarHeight, 0.75, 0x5c6b7e, -spanHalf, pillarHeight * 0.5, 0);
+  addBox(0.75, pillarHeight, 0.75, 0x5c6b7e, spanHalf, pillarHeight * 0.5, 0);
+  addBox(1.25, 0.65, 1.25, 0x3b4758, -spanHalf, 0.325, 0);
+  addBox(1.25, 0.65, 1.25, 0x3b4758, spanHalf, 0.325, 0);
+
+  // Overhead frame rail (top & bottom dark-blue trim)
+  const totalSpan = spanHalf * 2 + 0.75;
+  addBox(totalSpan, 0.22, bannerDepth + 0.14, 0x082858, 0, bannerY + bannerHeight * 0.5 + 0.1, 0);
+  addBox(totalSpan, 0.22, bannerDepth + 0.14, 0x082858, 0, bannerY - bannerHeight * 0.5 - 0.1, 0);
+
+  // Center arcade-blue banner
+  const centerWidth = totalSpan * 0.52;
+  addBox(centerWidth, bannerHeight, bannerDepth, 0x0858d8, 0, bannerY, 0);
+
+  // Checkered left & right banner wings (2 rows × 4 cols on each side)
+  const sideWidth = (totalSpan - centerWidth) * 0.5;
+  const cols = 4;
+  const rows = 2;
+  const cellW = sideWidth / cols;
+  const cellH = bannerHeight / rows;
+
+  for (let side = -1; side <= 1; side += 2) {
+    const startX = side * (centerWidth * 0.5);
+    for (let r = 0; r < rows; r += 1) {
+      for (let c = 0; c < cols; c += 1) {
+        const isDark = (r + c) % 2 === 0;
+        const cx = startX + side * ((c + 0.5) * cellW);
+        const cy = bannerY - bannerHeight * 0.5 + (r + 0.5) * cellH;
+        addBox(cellW, cellH, bannerDepth, isDark ? 0x162032 : 0xffffff, cx, cy, 0);
+      }
+    }
+  }
+
+  const mergedGeo = mergeGeometries(parts, false);
+  for (let i = 0; i < parts.length; i += 1) {
+    parts[i].dispose();
+  }
+  mergedGeo.computeBoundingSphere();
+
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const archMesh = new THREE.Mesh(mergedGeo, mat);
+  archMesh.position.set(origin.x, 0, origin.z);
+  // Align local -Z with forward tangent so pillars sit along local +-X (across the road)
+  archMesh.rotation.y = Math.atan2(-tangent.x, -tangent.z);
+  archMesh.castShadow = false;
+  archMesh.receiveShadow = false;
+  return archMesh;
+}
+
+/**
  * Build the complete 3D track (spline, road ribbon, curbs, start strip, ground plane).
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
  */
@@ -520,14 +602,17 @@ export function buildTrack(points2D) {
   const startLat = new THREE.Vector3(-startTan.z, 0, startTan.x).normalize();
   const startMesh = buildStartStripMesh(startPos, startTan, startLat, startLineTex);
 
-  // 4. Sunlit meadow grass ground plane
+  // 4. Merged Start/Finish Arch Gate at t = 0 (1 draw call)
+  const archMesh = buildStartArchMesh(startPos, startTan);
+
+  // 5. Sunlit meadow grass ground plane
   const groundGeo = new THREE.PlaneGeometry(CONFIG.groundSize, CONFIG.groundSize);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshLambertMaterial({ map: grassTex });
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
 
   const group = new THREE.Group();
-  group.add(groundMesh, roadMesh, curbsMesh, startMesh);
+  group.add(groundMesh, roadMesh, curbsMesh, startMesh, archMesh);
 
   function wrapT(t) {
     const wrapped = t % 1;
@@ -587,6 +672,9 @@ export function buildTrack(points2D) {
     startMesh.material.dispose();
     startLineTex.dispose();
 
+    archMesh.geometry.dispose();
+    archMesh.material.dispose();
+
     groundGeo.dispose();
     groundMat.dispose();
     grassTex.dispose();
@@ -595,6 +683,7 @@ export function buildTrack(points2D) {
   return {
     curve,
     length,
+    spacedPoints: spaced,
     group,
     getPointAt,
     getTangentAt,

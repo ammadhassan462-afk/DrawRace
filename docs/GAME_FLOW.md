@@ -43,12 +43,13 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
   - Bottom-left: translucent `<` / `>` steering indicators
   - Bottom-right: speedometer arc gauge + `KM/H`
 
-## 5. `FINISH` — Results Overlay
-- **Visuals:** camera switches to a slow coast-down or gentle orbit.
+## 5. `FINISH` — Results Overlay *(Implemented in Phase 3)*
+- **Visuals:** player car coasts down while camera smoothly orbits around it; bots continue driving as ambience.
 - **HUD:**
-  - Trophy icon (podium) and placement ribbon (`1st PLACE!`, `2nd PLACE!`, `3rd PLACE!`, plus a non-podium variant for 4th+).
-  - Total race time (`Total Time: MM:SS.cc`).
-  - Capped 2D canvas/DOM confetti particle effect **for top 3 finishes only** (no WebGL post-processing).
+  - Golden trophy emblem (top 3) or checkered flag emblem (4th/5th, no trophy).
+  - Placement ribbon (`1st PLACE!`, `2nd PLACE!`, `3rd PLACE!` in gold; `4th PLACE` / `5th PLACE` in cool blue-silver).
+  - Total race time (`Total Time: mm:ss.xx`).
+  - Capped 72-particle 2D canvas confetti **for top 3 finishes only** (auto-stops after 4 s, zero per-frame allocations).
   - Two buttons:
-    - `[Race Again]` (glossy blue) → `COUNTDOWN` on the same track.
-    - `[Draw New Track]` (light/white) → `DRAW`; disposes the old track.
+    - `[Race Again]` (glossy blue) → resets racer state only on the same track and returns to `COUNTDOWN`.
+    - `[Draw New Track]` (glossy light) → disposes all race resources and returns to `DRAW`.

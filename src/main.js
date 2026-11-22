@@ -6,11 +6,14 @@ import { CONFIG } from './config.js';
 const STATE = {
   MENU: 'MENU',
   DRAW: 'DRAW',
+  COUNTDOWN: 'COUNTDOWN',
   RACE: 'RACE',
+  FINISH: 'FINISH',
 };
 
 const SPEEDO_ARC_LEN = 235.6;
 const MAX_DISPLAY_KMH = Math.round(CONFIG.maxSpeed * CONFIG.speedToKmh);
+const PLACE_LABELS = ['1st PLACE!', '2nd PLACE!', '3rd PLACE!', '4th PLACE', '5th PLACE'];
 
 let currentState = STATE.MENU;
 let raceScene = null;
@@ -23,19 +26,191 @@ const btnDrawBack = document.getElementById('btn-draw-back');
 const btnClear = document.getElementById('btn-clear');
 const btnRace = document.getElementById('btn-race');
 
-// RACE elements
+// RACE / COUNTDOWN / FINISH elements
 const raceScreen = document.getElementById('race-screen');
 const raceCanvas = document.getElementById('race-canvas');
-const btnRaceBack = document.getElementById('btn-race-back');
+const minimapCanvas = document.getElementById('minimap-canvas');
+const btnRaceExit = document.getElementById('btn-race-exit');
 const btnCameraToggle = document.getElementById('btn-camera-toggle');
 const cameraModeLabel = document.getElementById('camera-mode-label');
+const hudLapNum = document.getElementById('hud-lap-num');
+const hudPosNum = document.getElementById('hud-pos-num');
 const steerIndLeft = document.getElementById('steer-ind-left');
 const steerIndRight = document.getElementById('steer-ind-right');
 const speedoValue = document.getElementById('speedo-value');
 const speedoFill = document.getElementById('speedo-fill');
 
+const countdownOverlay = document.getElementById('countdown-overlay');
+const cdNodes = {
+  3: document.getElementById('cd-3'),
+  2: document.getElementById('cd-2'),
+  1: document.getElementById('cd-1'),
+  GO: document.getElementById('cd-go'),
+};
+
+const finishOverlay = document.getElementById('finish-overlay');
+const confettiCanvas = document.getElementById('confetti-canvas');
+const finishTrophy = document.getElementById('finish-emblem-trophy');
+const finishFlag = document.getElementById('finish-emblem-flag');
+const finishRibbon = document.getElementById('finish-ribbon');
+const finishPlaceText = document.getElementById('finish-place-text');
+const finishTimeValue = document.getElementById('finish-time-value');
+const btnRaceAgain = document.getElementById('btn-race-again');
+const btnDrawNew = document.getElementById('btn-draw-new');
+
 let lastHintText = '';
 
+// =========================================================
+// Capped 2D Canvas Confetti (top 3 finishes only, zero per-frame allocations)
+// =========================================================
+const confettiCtx = confettiCanvas.getContext('2d');
+const confettiParticles = Array.from({ length: CONFIG.confetti.maxParticles }, () => ({
+  x: 0,
+  y: 0,
+  vx: 0,
+  vy: 0,
+  w: 8,
+  h: 5,
+  angle: 0,
+  vAngle: 0,
+  color: '#FFFFFF',
+}));
+let confettiRafId = null;
+let confettiElapsed = 0;
+let confettiLastTime = 0;
+let confettiW = 0;
+let confettiH = 0;
+
+function stopConfetti() {
+  if (confettiRafId !== null) {
+    cancelAnimationFrame(confettiRafId);
+    confettiRafId = null;
+  }
+  if (confettiCtx) {
+    confettiCtx.clearRect(0, 0, confettiW || confettiCanvas.width, confettiH || confettiCanvas.height);
+  }
+}
+
+function startConfetti() {
+  stopConfetti();
+  const dpr = Math.min(window.devicePixelRatio || 1, CONFIG.maxDpr);
+  confettiW = window.innerWidth;
+  confettiH = window.innerHeight;
+  confettiCanvas.width = Math.round(confettiW * dpr);
+  confettiCanvas.height = Math.round(confettiH * dpr);
+  confettiCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+  const colors = CONFIG.confetti.colors;
+  for (let i = 0; i < confettiParticles.length; i += 1) {
+    const p = confettiParticles[i];
+    p.x = Math.random() * confettiW;
+    p.y = -20 - Math.random() * confettiH * 0.45;
+    p.vx = (Math.random() - 0.5) * 140;
+    p.vy = 130 + Math.random() * 190;
+    p.w = 7 + Math.random() * 6;
+    p.h = 4 + Math.random() * 4;
+    p.angle = Math.random() * Math.PI * 2;
+    p.vAngle = (Math.random() - 0.5) * 8;
+    p.color = colors[i % colors.length];
+  }
+
+  confettiElapsed = 0;
+  confettiLastTime = performance.now();
+  confettiRafId = requestAnimationFrame(tickConfetti);
+}
+
+function tickConfetti(now) {
+  const dt = Math.min(Math.max((now - confettiLastTime) * 0.001, 0), 0.05);
+  confettiLastTime = now;
+  confettiElapsed += dt;
+
+  if (confettiElapsed >= CONFIG.confetti.duration) {
+    stopConfetti();
+    return;
+  }
+
+  const fade = confettiElapsed > CONFIG.confetti.duration - 0.8
+    ? Math.max(0, (CONFIG.confetti.duration - confettiElapsed) / 0.8)
+    : 1;
+
+  confettiCtx.clearRect(0, 0, confettiW, confettiH);
+  confettiCtx.globalAlpha = fade;
+
+  for (let i = 0; i < confettiParticles.length; i += 1) {
+    const p = confettiParticles[i];
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.vy += 120 * dt;
+    p.angle += p.vAngle * dt;
+
+    if (p.y > confettiH + 20) {
+      p.y = -12;
+      p.x = Math.random() * confettiW;
+      p.vy = 120 + Math.random() * 140;
+    }
+
+    confettiCtx.save();
+    confettiCtx.translate(p.x, p.y);
+    confettiCtx.rotate(p.angle);
+    confettiCtx.fillStyle = p.color;
+    confettiCtx.fillRect(-p.w * 0.5, -p.h * 0.5, p.w, p.h);
+    confettiCtx.restore();
+  }
+
+  confettiCtx.globalAlpha = 1;
+  confettiRafId = requestAnimationFrame(tickConfetti);
+}
+
+// =========================================================
+// Helpers
+// =========================================================
+function formatTime(totalSeconds) {
+  const mins = Math.floor(totalSeconds / 60);
+  const secs = Math.floor(totalSeconds % 60);
+  const hundredths = Math.floor((totalSeconds * 100) % 100);
+  return (
+    String(mins).padStart(2, '0') +
+    ':' +
+    String(secs).padStart(2, '0') +
+    '.' +
+    String(hundredths).padStart(2, '0')
+  );
+}
+
+function updateCountdownUI(step) {
+  if (step === null) {
+    countdownOverlay.hidden = true;
+    return;
+  }
+  countdownOverlay.hidden = false;
+  const order = [3, 2, 1, 'GO'];
+  const activeIdx = order.indexOf(step);
+  for (let i = 0; i < order.length; i += 1) {
+    const node = cdNodes[order[i]];
+    node.classList.toggle('is-active', i === activeIdx);
+    node.classList.toggle('is-past', i < activeIdx);
+  }
+}
+
+function showFinishUI(result) {
+  const isPodium = result.rank <= 3;
+  finishTrophy.hidden = !isPodium;
+  finishFlag.hidden = isPodium;
+  finishRibbon.classList.toggle('is-non-podium', !isPodium);
+  finishPlaceText.textContent = PLACE_LABELS[Math.min(result.rank - 1, PLACE_LABELS.length - 1)];
+  finishTimeValue.textContent = formatTime(result.totalTime);
+  finishOverlay.hidden = false;
+
+  if (isPodium) {
+    startConfetti();
+  } else {
+    stopConfetti();
+  }
+}
+
+// =========================================================
+// Modules & State Machine (MENU -> DRAW -> COUNTDOWN -> RACE -> FINISH)
+// =========================================================
 const drawPad = new DrawPad(drawCanvas, {
   onChange(status) {
     btnRace.disabled = !status.isValid;
@@ -53,6 +228,11 @@ const menuScreen = new MenuScreen({
 });
 
 function teardownRace() {
+  stopConfetti();
+  finishOverlay.hidden = true;
+  countdownOverlay.hidden = true;
+  raceScreen.classList.remove('is-countdown', 'is-finish');
+
   if (raceScene) {
     raceScene.dispose();
     raceScene = null;
@@ -64,7 +244,11 @@ function teardownRace() {
 }
 
 function setState(nextState, payload) {
-  if (currentState === STATE.RACE && nextState !== STATE.RACE) {
+  const leavingRaceArea =
+    (currentState === STATE.COUNTDOWN || currentState === STATE.RACE || currentState === STATE.FINISH) &&
+    (nextState === STATE.MENU || nextState === STATE.DRAW);
+
+  if (leavingRaceArea) {
     teardownRace();
   }
 
@@ -85,25 +269,62 @@ function setState(nextState, payload) {
     return;
   }
 
-  if (nextState === STATE.RACE) {
+  if (nextState === STATE.COUNTDOWN) {
     menuScreen.hide();
     drawScreen.hidden = true;
     raceScreen.hidden = false;
+    finishOverlay.hidden = true;
+    stopConfetti();
+    raceScreen.classList.add('is-countdown');
+    raceScreen.classList.remove('is-finish');
 
-    raceScene = new RaceScene(raceCanvas, payload.points, {
-      onSpeedChange(kmh) {
-        speedoValue.textContent = String(kmh);
-        const ratio = Math.min(1, kmh / MAX_DISPLAY_KMH);
-        speedoFill.style.strokeDashoffset = String((SPEEDO_ARC_LEN * (1 - ratio)).toFixed(1));
-      },
-      onSteerChange(dir) {
-        steerIndLeft.classList.toggle('is-active', dir < 0);
-        steerIndRight.classList.toggle('is-active', dir > 0);
-      },
-      onCameraModeChange(mode) {
-        cameraModeLabel.textContent = mode === 'hood' ? 'HOOD' : 'CHASE';
-      },
-    });
+    if (payload && payload.points) {
+      if (raceScene) raceScene.dispose();
+      raceScene = new RaceScene(raceCanvas, minimapCanvas, payload.points, {
+        onPhaseChange(phase) {
+          if (phase === 'COUNTDOWN') {
+            currentState = STATE.COUNTDOWN;
+            raceScreen.classList.add('is-countdown');
+            raceScreen.classList.remove('is-finish');
+            finishOverlay.hidden = true;
+          } else if (phase === 'RACE') {
+            currentState = STATE.RACE;
+            raceScreen.classList.remove('is-countdown', 'is-finish');
+          } else if (phase === 'FINISH') {
+            currentState = STATE.FINISH;
+            raceScreen.classList.remove('is-countdown');
+            raceScreen.classList.add('is-finish');
+          }
+        },
+        onCountdownStep(step) {
+          updateCountdownUI(step);
+        },
+        onSpeedChange(kmh) {
+          speedoValue.textContent = String(kmh);
+          const ratio = Math.min(1, kmh / MAX_DISPLAY_KMH);
+          speedoFill.style.strokeDashoffset = String((SPEEDO_ARC_LEN * (1 - ratio)).toFixed(1));
+        },
+        onLapChange(lap) {
+          hudLapNum.textContent = String(lap);
+        },
+        onRankChange(rank) {
+          hudPosNum.textContent = String(rank);
+        },
+        onSteerChange(dir) {
+          steerIndLeft.classList.toggle('is-active', dir < 0);
+          steerIndRight.classList.toggle('is-active', dir > 0);
+        },
+        onCameraModeChange(mode) {
+          cameraModeLabel.textContent = mode === 'hood' ? 'HOOD' : 'CHASE';
+        },
+        onFinish(result) {
+          showFinishUI(result);
+        },
+      });
+    } else if (raceScene) {
+      // Race Again on same track (rebuilds racer state only, no track rebuild)
+      raceScene.restartRace();
+    }
   }
 }
 
@@ -124,7 +345,7 @@ btnRace.addEventListener('click', () => {
   if (!status.isValid) return;
 
   const normalizedPoints = drawPad.getNormalizedPoints(CONFIG.trackWorldSize);
-  setState(STATE.RACE, { points: normalizedPoints });
+  setState(STATE.COUNTDOWN, { points: normalizedPoints });
 });
 
 // RACE HUD buttons — stop pointer propagation so tapping HUD never triggers steering
@@ -132,18 +353,27 @@ function stopPointer(event) {
   event.stopPropagation();
 }
 
-btnRaceBack.addEventListener('pointerdown', stopPointer);
-btnRaceBack.addEventListener('click', (event) => {
+btnRaceExit.addEventListener('pointerdown', stopPointer);
+btnRaceExit.addEventListener('click', (event) => {
   event.stopPropagation();
-  if (currentState !== STATE.RACE) return;
   setState(STATE.DRAW);
 });
 
 btnCameraToggle.addEventListener('pointerdown', stopPointer);
 btnCameraToggle.addEventListener('click', (event) => {
   event.stopPropagation();
-  if (currentState !== STATE.RACE || !raceScene) return;
-  raceScene.toggleCamera();
+  if (raceScene) raceScene.toggleCamera();
+});
+
+// FINISH buttons
+btnRaceAgain.addEventListener('click', () => {
+  if (currentState !== STATE.FINISH || !raceScene) return;
+  setState(STATE.COUNTDOWN);
+});
+
+btnDrawNew.addEventListener('click', () => {
+  if (currentState !== STATE.FINISH) return;
+  setState(STATE.DRAW);
 });
 
 // App always boots into MENU

@@ -3,7 +3,7 @@ import { CONFIG } from './config.js';
 
 const CAMERA_STORAGE_KEY = 'trackracer:camera';
 
-// Pre-allocated scratch vectors — zero allocations inside update()
+// Pre-allocated scratch vectors — zero allocations inside update() / updateOrbit()
 const _playerPos = new THREE.Vector3();
 const _forward = new THREE.Vector3();
 const _lateral = new THREE.Vector3();
@@ -45,6 +45,10 @@ export class CameraRig {
     this._currentRoll = 0;
     this._currentFov = CONFIG.camera.baseFov;
     this._rumbleClock = 0;
+    this._shakeTimer = 0;
+    this._shakeDuration = 0.001;
+    this._shakeAmp = 0;
+    this._orbitAngle = 0;
     this._initialized = false;
   }
 
@@ -59,7 +63,6 @@ export class CameraRig {
     if (carMesh) {
       carMesh.visible = next === 'chase';
     }
-    // Re-snap on mode switch so switching mid-race feels crisp rather than swooping through the car
     this._initialized = false;
     if (this.onModeChange) {
       this.onModeChange(next);
@@ -76,14 +79,32 @@ export class CameraRig {
     }
   }
 
+  reset() {
+    this._initialized = false;
+    this._currentRoll = 0;
+    this._shakeTimer = 0;
+    this._orbitAngle = 0;
+  }
+
+  /**
+   * Trigger a short impact camera shake (e.g. on player vs bot bump).
+   */
+  triggerShake(amp, duration) {
+    this._shakeAmp = amp;
+    this._shakeDuration = Math.max(0.01, duration);
+    this._shakeTimer = this._shakeDuration;
+  }
+
   /**
    * Update camera position, lookAt, roll, and FOV. Zero heap allocations.
    * @param {number} dt
    * @param {{ t: number, lateralOffset: number, speed: number, steerValue: number, isOffRoad: boolean }} player
    * @param {ReturnType<import('./trackBuilder.js').buildTrack>} track
+   * @param {'chase' | 'hood' | null} [forceMode=null]
    */
-  update(dt, player, track) {
-    const modeCfg = CONFIG.camera[this.mode];
+  update(dt, player, track, forceMode = null) {
+    const activeMode = forceMode || this.mode;
+    const modeCfg = CONFIG.camera[activeMode];
 
     // 1. Player world position and basis vectors
     track.getPointAt(player.t, _playerPos);
@@ -108,7 +129,7 @@ export class CameraRig {
     track.getLateralAt(lookT, _lookLat);
     _desiredLook.copy(_lookPoint);
     _desiredLook.addScaledVector(_lookLat, player.lateralOffset * 0.85);
-    _desiredLook.y = this.mode === 'hood' ? 1.05 : 1.2;
+    _desiredLook.y = activeMode === 'hood' ? 1.05 : 1.25;
 
     // 4. Smooth follow (or snap on first frame / mode switch)
     if (!this._initialized) {
@@ -122,7 +143,7 @@ export class CameraRig {
       this._currentLook.lerp(_desiredLook, lookAlpha);
     }
 
-    // 5. Subtle off-road rumble
+    // 5. Off-road rumble + collision impact shake
     this.camera.position.copy(this._currentPos);
     if (player.isOffRoad && player.speed > 2) {
       this._rumbleClock += dt * CONFIG.camera.offRoadRumbleFreq;
@@ -130,6 +151,15 @@ export class CameraRig {
       const amp = CONFIG.camera.offRoadRumbleAmp * intensity;
       this.camera.position.y += Math.sin(this._rumbleClock) * amp;
       this.camera.position.addScaledVector(_lateral, Math.cos(this._rumbleClock * 1.37) * amp * 0.7);
+    }
+
+    if (this._shakeTimer > 0) {
+      this._shakeTimer = Math.max(0, this._shakeTimer - dt);
+      const decay = this._shakeTimer / this._shakeDuration;
+      const phase = this._shakeTimer * 75;
+      const amp = this._shakeAmp * decay;
+      this.camera.position.y += Math.sin(phase) * amp;
+      this.camera.position.addScaledVector(_lateral, Math.cos(phase * 1.23) * amp);
     }
 
     // 6. Aim camera and apply turn roll (subtler in chase, stronger in hood)
@@ -147,6 +177,40 @@ export class CameraRig {
     const targetFov = CONFIG.camera.baseFov + speedRatio * CONFIG.camera.maxFovBoost;
     const fovAlpha = 1 - Math.exp(-CONFIG.camera.fovLerp * dt);
     const nextFov = this._currentFov + (targetFov - this._currentFov) * fovAlpha;
+    if (Math.abs(nextFov - this._currentFov) > 0.02) {
+      this._currentFov = nextFov;
+      this.camera.fov = nextFov;
+      this.camera.updateProjectionMatrix();
+    }
+  }
+
+  /**
+   * Gentle orbit camera around the player car during FINISH state. Zero heap allocations.
+   */
+  updateOrbit(dt, player, track) {
+    track.getPointAt(player.t, _playerPos);
+    track.getLateralAt(player.t, _lateral);
+    _playerPos.addScaledVector(_lateral, player.lateralOffset);
+
+    this._orbitAngle += dt * CONFIG.camera.finishOrbitSpeed;
+    const radius = CONFIG.camera.finishOrbitRadius;
+    _desiredPos.set(
+      _playerPos.x + Math.cos(this._orbitAngle) * radius,
+      CONFIG.camera.finishOrbitHeight,
+      _playerPos.z + Math.sin(this._orbitAngle) * radius,
+    );
+    _desiredLook.set(_playerPos.x, 1.1, _playerPos.z);
+
+    const alpha = 1 - Math.exp(-3.5 * dt);
+    this._currentPos.lerp(_desiredPos, alpha);
+    this._currentLook.lerp(_desiredLook, alpha);
+
+    this.camera.position.copy(this._currentPos);
+    this.camera.lookAt(this._currentLook);
+
+    // Ease FOV smoothly back to base
+    const fovAlpha = 1 - Math.exp(-CONFIG.camera.fovLerp * dt);
+    const nextFov = this._currentFov + (CONFIG.camera.baseFov - this._currentFov) * fovAlpha;
     if (Math.abs(nextFov - this._currentFov) > 0.02) {
       this._currentFov = nextFov;
       this.camera.fov = nextFov;
