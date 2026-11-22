@@ -1,2 +1,604 @@
-// Phase 2: CatmullRomCurve3 -> flat BufferGeometry road ribbon
+import * as THREE from 'three';
+import { CONFIG } from './config.js';
 
+// Pre-allocated scratch vectors for zero-allocation runtime spline queries
+const _tmpTan = new THREE.Vector3();
+const _tmpP0 = new THREE.Vector3();
+const _tmpP1 = new THREE.Vector3();
+
+/**
+ * 2D segment intersection helpers for closed-loop self-intersection validation.
+ */
+function cross2D(ax, ay, bx, by, cx, cy) {
+  return (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+}
+
+function onSegment2D(ax, ay, bx, by, px, py) {
+  return (
+    px >= Math.min(ax, bx) - 1e-6 &&
+    px <= Math.max(ax, bx) + 1e-6 &&
+    py >= Math.min(ay, by) - 1e-6 &&
+    py <= Math.max(ay, by) + 1e-6
+  );
+}
+
+function segmentsIntersect2D(a, b, c, d) {
+  const ax = a.x;
+  const ay = a.y !== undefined ? a.y : a.z;
+  const bx = b.x;
+  const by = b.y !== undefined ? b.y : b.z;
+  const cx = c.x;
+  const cy = c.y !== undefined ? c.y : c.z;
+  const dx = d.x;
+  const dy = d.y !== undefined ? d.y : d.z;
+
+  const d1 = cross2D(cx, cy, dx, dy, ax, ay);
+  const d2 = cross2D(cx, cy, dx, dy, bx, by);
+  const d3 = cross2D(ax, ay, bx, by, cx, cy);
+  const d4 = cross2D(ax, ay, bx, by, dx, dy);
+
+  if (((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0))) {
+    return true;
+  }
+
+  if (Math.abs(d1) < 1e-6 && onSegment2D(cx, cy, dx, dy, ax, ay)) return true;
+  if (Math.abs(d2) < 1e-6 && onSegment2D(cx, cy, dx, dy, bx, by)) return true;
+  if (Math.abs(d3) < 1e-6 && onSegment2D(ax, ay, bx, by, cx, cy)) return true;
+  if (Math.abs(d4) < 1e-6 && onSegment2D(ax, ay, bx, by, dx, dy)) return true;
+
+  return false;
+}
+
+/**
+ * Returns true if any two non-adjacent edges of the closed polygon cross each other.
+ * Works on `{ x, y }` or `{ x, z }` point arrays.
+ * @param {Array<{ x: number, y?: number, z?: number }>} points
+ */
+export function hasSelfIntersection(points) {
+  const n = points.length;
+  if (n < 4) return false;
+
+  for (let i = 0; i < n; i += 1) {
+    const a = points[i];
+    const b = points[(i + 1) % n];
+
+    for (let j = i + 2; j < n; j += 1) {
+      // Skip the edge that shares vertex 0 with edge 0
+      if (i === 0 && j === n - 1) continue;
+
+      const c = points[j];
+      const d = points[(j + 1) % n];
+      if (segmentsIntersect2D(a, b, c, d)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Normalize 2D points into centered 3D XZ Vector3 array scaled to `worldSize × worldSize`.
+ * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ * @param {number} [worldSize=CONFIG.trackWorldSize]
+ */
+export function normalizePointsToWorld(points2D, worldSize = CONFIG.trackWorldSize) {
+  let minX = Infinity;
+  let maxX = -Infinity;
+  let minZ = Infinity;
+  let maxZ = -Infinity;
+
+  for (let i = 0; i < points2D.length; i += 1) {
+    const px = points2D[i].x;
+    const pz = points2D[i].z !== undefined ? points2D[i].z : points2D[i].y;
+    if (px < minX) minX = px;
+    if (px > maxX) maxX = px;
+    if (pz < minZ) minZ = pz;
+    if (pz > maxZ) maxZ = pz;
+  }
+
+  const cx = (minX + maxX) * 0.5;
+  const cz = (minZ + maxZ) * 0.5;
+  const maxSpan = Math.max(maxX - minX, maxZ - minZ, 1);
+  const scale = worldSize / maxSpan;
+
+  const out = [];
+  for (let i = 0; i < points2D.length; i += 1) {
+    const px = points2D[i].x;
+    const pz = points2D[i].z !== undefined ? points2D[i].z : points2D[i].y;
+    out.push(new THREE.Vector3((px - cx) * scale, 0, (pz - cz) * scale));
+  }
+  return out;
+}
+
+/**
+ * Procedural 512x512 asphalt texture with subtle surface grain, edge lines, and dashed center line.
+ */
+function createAsphaltTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  // Base slate asphalt
+  ctx.fillStyle = CONFIG.world.asphalt;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle asphalt grain speckles (deterministic pseudo-random so it tiles cleanly)
+  let seed = 1337;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 4200; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    const w = 2 + rand() * 3;
+    const shade = rand() > 0.5 ? 'rgba(255,255,255,0.055)' : 'rgba(20,22,30,0.08)';
+    ctx.fillStyle = shade;
+    ctx.fillRect(x, y, w, w);
+  }
+
+  // Subtle darker tire-wear tracks
+  ctx.fillStyle = 'rgba(30, 32, 42, 0.14)';
+  ctx.fillRect(size * 0.2, 0, size * 0.14, size);
+  ctx.fillRect(size * 0.66, 0, size * 0.14, size);
+
+  // Crisp white road shoulder lines
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.fillRect(10, 0, 10, size);
+  ctx.fillRect(size - 20, 0, 10, size);
+
+  // Dashed white center line
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.92)';
+  const dashWidth = 14;
+  ctx.fillRect((size - dashWidth) * 0.5, 48, dashWidth, 180);
+  ctx.fillRect((size - dashWidth) * 0.5, 304, dashWidth, 180);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Procedural 512x512 red/white alternating curb stripe texture.
+ */
+function createCurbTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const bands = 4;
+  const bandHeight = size / bands;
+  for (let i = 0; i < bands; i += 1) {
+    ctx.fillStyle = i % 2 === 0 ? CONFIG.world.curbRed : '#FFFFFF';
+    ctx.fillRect(0, i * bandHeight, size, bandHeight);
+  }
+
+  // Subtle shading bevel at outer curb edge
+  const edgeGrad = ctx.createLinearGradient(0, 0, size, 0);
+  edgeGrad.addColorStop(0, 'rgba(0,0,0,0.14)');
+  edgeGrad.addColorStop(0.18, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(0.82, 'rgba(0,0,0,0)');
+  edgeGrad.addColorStop(1, 'rgba(0,0,0,0.14)');
+  ctx.fillStyle = edgeGrad;
+  ctx.fillRect(0, 0, size, size);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Procedural 512x512 sunlit cartoon meadow grass texture with subtle mowed bands
+ * so speed is visually readable at all times.
+ */
+function createGrassTexture() {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  ctx.fillStyle = CONFIG.world.grassLit;
+  ctx.fillRect(0, 0, size, size);
+
+  // Subtle alternating sunlit/shaded bands (cartoon arcade turf)
+  ctx.fillStyle = 'rgba(74, 148, 40, 0.24)';
+  ctx.fillRect(0, 0, size, size * 0.5);
+
+  ctx.fillStyle = 'rgba(74, 148, 40, 0.14)';
+  ctx.fillRect(0, 0, size * 0.5, size);
+
+  // Crisp subtle tufts for motion reference
+  let seed = 4242;
+  const rand = () => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  for (let i = 0; i < 600; i += 1) {
+    const x = rand() * size;
+    const y = rand() * size;
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,200,0.12)' : 'rgba(34,92,20,0.16)';
+    ctx.fillRect(x, y, 4 + rand() * 5, 3 + rand() * 4);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(60, 60);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Procedural 256x256 black-and-white checkered start/finish strip texture.
+ */
+function createStartLineTexture() {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+
+  const cols = 8;
+  const rows = 4;
+  const cw = size / cols;
+  const ch = size / rows;
+
+  for (let r = 0; r < rows; r += 1) {
+    for (let c = 0; c < cols; c += 1) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#FFFFFF' : '#141A26';
+      ctx.fillRect(c * cw, r * ch, cw, ch);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Build a flat BufferGeometry ribbon between two lateral offsets [offsetA, offsetB]
+ * along the sampled closed loop. Strictly flat on XZ (y = elevation), zero twisting.
+ */
+function buildRibbonGeometry(samples, laterals, distances, offsetA, offsetB, elevation, vTileLength) {
+  const segCount = samples.length - 1; // samples[segCount] === samples[0]
+  const vertCount = (segCount + 1) * 2;
+  const positions = new Float32Array(vertCount * 3);
+  const normals = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+  const indices = new Uint32Array(segCount * 6);
+
+  // Ensure offsetA > offsetB so triangle winding (b, a, d) and (a, c, d) always faces +Y
+  const outer = Math.max(offsetA, offsetB);
+  const inner = Math.min(offsetA, offsetB);
+
+  for (let i = 0; i <= segCount; i += 1) {
+    const idx = i % segCount;
+    const p = samples[idx];
+    const lat = laterals[idx];
+    const vCoord = distances[i] / vTileLength;
+
+    const v0 = i * 2;
+    const v1 = v0 + 1;
+
+    // Vertex 0 (+outer along lateral)
+    positions[v0 * 3] = p.x + lat.x * outer;
+    positions[v0 * 3 + 1] = elevation;
+    positions[v0 * 3 + 2] = p.z + lat.z * outer;
+
+    // Vertex 1 (+inner along lateral)
+    positions[v1 * 3] = p.x + lat.x * inner;
+    positions[v1 * 3 + 1] = elevation;
+    positions[v1 * 3 + 2] = p.z + lat.z * inner;
+
+    // Up-facing normals
+    normals[v0 * 3] = 0;
+    normals[v0 * 3 + 1] = 1;
+    normals[v0 * 3 + 2] = 0;
+    normals[v1 * 3] = 0;
+    normals[v1 * 3 + 1] = 1;
+    normals[v1 * 3 + 2] = 0;
+
+    // UVs
+    uvs[v0 * 2] = 1;
+    uvs[v0 * 2 + 1] = vCoord;
+    uvs[v1 * 2] = 0;
+    uvs[v1 * 2 + 1] = vCoord;
+  }
+
+  for (let i = 0; i < segCount; i += 1) {
+    const a = i * 2;
+    const b = a + 1;
+    const c = (i + 1) * 2;
+    const d = c + 1;
+    const base = i * 6;
+
+    // CCW when viewed from +Y: (b, a, d) and (a, c, d)
+    indices[base] = b;
+    indices[base + 1] = a;
+    indices[base + 2] = d;
+
+    indices[base + 3] = a;
+    indices[base + 4] = c;
+    indices[base + 5] = d;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+/**
+ * Merge two indexed BufferGeometries that share identical attribute layout (used to combine left+right curbs into 1 draw call).
+ */
+function mergeSimpleGeometries(geoA, geoB) {
+  const posA = geoA.attributes.position.array;
+  const posB = geoB.attributes.position.array;
+  const normA = geoA.attributes.normal.array;
+  const normB = geoB.attributes.normal.array;
+  const uvA = geoA.attributes.uv.array;
+  const uvB = geoB.attributes.uv.array;
+  const idxA = geoA.index.array;
+  const idxB = geoB.index.array;
+
+  const vertOffset = posA.length / 3;
+
+  const positions = new Float32Array(posA.length + posB.length);
+  positions.set(posA, 0);
+  positions.set(posB, posA.length);
+
+  const normals = new Float32Array(normA.length + normB.length);
+  normals.set(normA, 0);
+  normals.set(normB, normA.length);
+
+  const uvs = new Float32Array(uvA.length + uvB.length);
+  uvs.set(uvA, 0);
+  uvs.set(uvB, uvA.length);
+
+  const indices = new Uint32Array(idxA.length + idxB.length);
+  indices.set(idxA, 0);
+  for (let i = 0; i < idxB.length; i += 1) {
+    indices[idxA.length + i] = idxB[i] + vertOffset;
+  }
+
+  geoA.dispose();
+  geoB.dispose();
+
+  const merged = new THREE.BufferGeometry();
+  merged.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  merged.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  merged.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  merged.setIndex(new THREE.BufferAttribute(indices, 1));
+  merged.computeBoundingSphere();
+  return merged;
+}
+
+/**
+ * Build the flat checkered Start/Finish strip quad at t = 0.
+ */
+function buildStartStripMesh(origin, tangent, lateral, texture) {
+  const hw = CONFIG.roadHalfWidth;
+  const hl = CONFIG.startLineLength * 0.5;
+  const y = 0.04;
+
+  // 4 corners on XZ plane
+  const positions = new Float32Array([
+    origin.x - lateral.x * hw - tangent.x * hl, y, origin.z - lateral.z * hw - tangent.z * hl, // 0: left-back
+    origin.x + lateral.x * hw - tangent.x * hl, y, origin.z + lateral.z * hw - tangent.z * hl, // 1: right-back
+    origin.x - lateral.x * hw + tangent.x * hl, y, origin.z - lateral.z * hw + tangent.z * hl, // 2: left-front
+    origin.x + lateral.x * hw + tangent.x * hl, y, origin.z + lateral.z * hw + tangent.z * hl, // 3: right-front
+  ]);
+
+  const normals = new Float32Array([
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+    0, 1, 0,
+  ]);
+
+  const uvs = new Float32Array([
+    0, 0,
+    1, 0,
+    0, 1,
+    1, 1,
+  ]);
+
+  // CCW from +Y: (0, 1, 2) and (1, 3, 2)
+  const indices = new Uint16Array([0, 1, 2, 1, 3, 2]);
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(new THREE.BufferAttribute(indices, 1));
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshLambertMaterial({
+    map: texture,
+    polygonOffset: true,
+    polygonOffsetFactor: -2,
+    polygonOffsetUnits: -2,
+  });
+
+  return new THREE.Mesh(geo, mat);
+}
+
+/**
+ * Build the complete 3D track (spline, road ribbon, curbs, start strip, ground plane).
+ * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ */
+export function buildTrack(points2D) {
+  const worldPoints = normalizePointsToWorld(points2D, CONFIG.trackWorldSize);
+  const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
+  const length = curve.getLength();
+
+  const segCount = CONFIG.trackSamples;
+  const spaced = curve.getSpacedPoints(segCount); // length = segCount + 1
+
+  // Precompute XZ laterals and cumulative arc distances for seamless UV mapping
+  const laterals = new Array(segCount);
+  const distances = new Float32Array(segCount + 1);
+  distances[0] = 0;
+
+  for (let i = 0; i < segCount; i += 1) {
+    const prev = spaced[(i - 1 + segCount) % segCount];
+    const next = spaced[(i + 1) % segCount];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    // Lateral vector strictly on XZ plane: (-tangent.z, 0, tangent.x) normalized
+    laterals[i] = new THREE.Vector3(-tz / tLen, 0, tx / tLen);
+
+    const curr = spaced[i];
+    const stepNext = spaced[i + 1];
+    distances[i + 1] = distances[i] + Math.hypot(stepNext.x - curr.x, stepNext.z - curr.z);
+  }
+
+  // Textures (all procedural 512/256 power-of-2)
+  const asphaltTex = createAsphaltTexture();
+  const curbTex = createCurbTexture();
+  const grassTex = createGrassTexture();
+  const startLineTex = createStartLineTexture();
+
+  // 1. Road ribbon (flat BufferGeometry)
+  const roadGeo = buildRibbonGeometry(
+    spaced,
+    laterals,
+    distances,
+    CONFIG.roadHalfWidth,
+    -CONFIG.roadHalfWidth,
+    0.02,
+    18,
+  );
+  const roadMat = new THREE.MeshLambertMaterial({ map: asphaltTex });
+  const roadMesh = new THREE.Mesh(roadGeo, roadMat);
+
+  // 2. Red/white curbs on both edges (merged into 1 mesh = 1 draw call)
+  const rightCurbGeo = buildRibbonGeometry(
+    spaced,
+    laterals,
+    distances,
+    CONFIG.roadHalfWidth + CONFIG.curbWidth,
+    CONFIG.roadHalfWidth,
+    0.025,
+    10,
+  );
+  const leftCurbGeo = buildRibbonGeometry(
+    spaced,
+    laterals,
+    distances,
+    -CONFIG.roadHalfWidth,
+    -(CONFIG.roadHalfWidth + CONFIG.curbWidth),
+    0.025,
+    10,
+  );
+  const curbsGeo = mergeSimpleGeometries(rightCurbGeo, leftCurbGeo);
+  const curbsMat = new THREE.MeshLambertMaterial({ map: curbTex });
+  const curbsMesh = new THREE.Mesh(curbsGeo, curbsMat);
+
+  // 3. Checkered start/finish strip at t = 0
+  const startPos = curve.getPointAt(0, new THREE.Vector3());
+  const startTan = curve.getTangentAt(0, new THREE.Vector3());
+  startTan.y = 0;
+  startTan.normalize();
+  const startLat = new THREE.Vector3(-startTan.z, 0, startTan.x).normalize();
+  const startMesh = buildStartStripMesh(startPos, startTan, startLat, startLineTex);
+
+  // 4. Sunlit meadow grass ground plane
+  const groundGeo = new THREE.PlaneGeometry(CONFIG.groundSize, CONFIG.groundSize);
+  groundGeo.rotateX(-Math.PI / 2);
+  const groundMat = new THREE.MeshLambertMaterial({ map: grassTex });
+  const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+
+  const group = new THREE.Group();
+  group.add(groundMesh, roadMesh, curbsMesh, startMesh);
+
+  function wrapT(t) {
+    const wrapped = t % 1;
+    return wrapped < 0 ? wrapped + 1 : wrapped;
+  }
+
+  /**
+   * Write world position at spline parameter t into pre-allocated `out`.
+   */
+  function getPointAt(t, out) {
+    curve.getPointAt(wrapT(t), out);
+    out.y = 0;
+    return out;
+  }
+
+  /**
+   * Write unit XZ forward tangent at spline parameter t into pre-allocated `out`.
+   */
+  function getTangentAt(t, out) {
+    const wt = wrapT(t);
+    const eps = 0.001;
+    curve.getPointAt(wrapT(wt - eps), _tmpP0);
+    curve.getPointAt(wrapT(wt + eps), _tmpP1);
+    out.set(_tmpP1.x - _tmpP0.x, 0, _tmpP1.z - _tmpP0.z);
+    if (out.lengthSq() < 1e-8) {
+      out.set(0, 0, -1);
+    } else {
+      out.normalize();
+    }
+    return out;
+  }
+
+  /**
+   * Write unit XZ lateral vector (-tangent.z, 0, tangent.x) at t into pre-allocated `out`.
+   */
+  function getLateralAt(t, out) {
+    getTangentAt(t, _tmpTan);
+    out.set(-_tmpTan.z, 0, _tmpTan.x);
+    if (out.lengthSq() < 1e-8) {
+      out.set(1, 0, 0);
+    } else {
+      out.normalize();
+    }
+    return out;
+  }
+
+  function dispose() {
+    roadGeo.dispose();
+    roadMat.dispose();
+    asphaltTex.dispose();
+
+    curbsGeo.dispose();
+    curbsMat.dispose();
+    curbTex.dispose();
+
+    startMesh.geometry.dispose();
+    startMesh.material.dispose();
+    startLineTex.dispose();
+
+    groundGeo.dispose();
+    groundMat.dispose();
+    grassTex.dispose();
+  }
+
+  return {
+    curve,
+    length,
+    group,
+    getPointAt,
+    getTangentAt,
+    getLateralAt,
+    dispose,
+  };
+}

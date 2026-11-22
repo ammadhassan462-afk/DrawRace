@@ -13,11 +13,12 @@
 index.html / style.css
         │
    src/main.js  ← state machine (MENU → DRAW → COUNTDOWN → RACE → FINISH), owns lifecycle
+   ├── config.js       (central tunable constants: track, physics, camera, world)
    ├── menu.js         (title screen, Settings sound toggle, Help overlay)
-   ├── drawPad.js      (2D canvas)
-   ├── trackBuilder.js (spline + ribbon geometry)
+   ├── drawPad.js      (2D canvas + closed-loop & self-intersection validation)
+   ├── trackBuilder.js (spline + flat ribbon geometry + procedural textures)
    ├── cameraRig.js    (chase/hood camera rig, smoothing, roll/FOV, persistence)
-   ├── raceScene.js    (renderer, sky, ground, lights, player car, steering)
+   ├── raceScene.js    (renderer, sky, ground, lights, player car, steering, F3 dev overlay)
    ├── bots.js         (AI)
    └── audio.js        (Web Audio)
 ```
@@ -25,11 +26,12 @@ index.html / style.css
 | Module | Responsibility |
 |---|---|
 | `main.js` | Top-level state machine `MENU → DRAW → COUNTDOWN → RACE → FINISH`; wires modules; cleanup on return to `DRAW` |
+| `config.js` | Single `CONFIG` object of tunable track, driving, camera, and daytime world constants |
 | `menu.js` | Title menu (logo, Play, Settings sound on/off, Help overlay) |
-| `drawPad.js` | Pointer capture, distance filtering (`18px`), closed-loop validation (`>= 12` pts), neon blue stroke preview |
-| `trackBuilder.js` | 2D points → `CatmullRomCurve3` → flat road ribbon `BufferGeometry` with procedural textures, start arch, scenery |
+| `drawPad.js` | Pointer capture, distance filtering (`18px`), closed-loop & self-intersection validation (`>= 12` pts), neon blue stroke preview |
+| `trackBuilder.js` | 2D points → `CatmullRomCurve3` → flat road ribbon + merged curbs `BufferGeometry` + procedural 512px textures + zero-alloc `getPointAt`/`getTangentAt`/`getLateralAt` |
 | `cameraRig.js` | Third-person chase cam (default) + first-person hood cam toggle (`C` key / HUD button), smoothed follow, FOV boost, roll, `trackracer:camera` persistence |
-| `raceScene.js` | Three.js renderer, daytime sky, ground, lights, player car mesh, spline movement, whole-half touch + keyboard steering, arrow indicator highlight state, off-road slowdown |
+| `raceScene.js` | Three.js renderer (DPR cap `1.5`, no shadows), daytime sky, ground, lights, placeholder player car mesh, spline movement, whole-half touch + keyboard steering, arrow indicator highlight state, off-road slowdown, `webglcontextlost`/`restored`, dev-only `F3` stats overlay |
 | `bots.js` | Bot pool, spline progression, sinusoidal weaving, bump slowdown |
 | `audio.js` | Procedural engine hum, countdown beeps, lap chime, bump, finish SFX |
 

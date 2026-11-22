@@ -6,7 +6,7 @@
 |---|---|---|
 | 0 | Workspace setup & asset pipeline | ☑ |
 | 1 | Main menu, 2D draw pad, spline validation & mockup restyle | ☑ |
-| 2 | 3D track builder, player car, chase/hood camera rig, driving | ☐ |
+| 2 | 3D track builder, player car, chase/hood camera rig, driving | ☑ |
 | 3 | AI bots, laps, finish screen & complete race loop | ☐ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
@@ -26,10 +26,10 @@
 - **Exit criteria:** you can navigate the title menu, toggle settings/help, tap Play, and draw smooth loops with mouse or phone touch without page scrolling.
 
 ## Phase 2: 3D Track Builder & Driving
-- [ ] Build `src/trackBuilder.js`: convert 2D points to `THREE.CatmullRomCurve3` and generate a flat `BufferGeometry` road ribbon with procedural asphalt/curb canvas texture and bright daytime ground/sky.
-- [ ] Build `src/raceScene.js`: Three.js scene, daytime sky/fog, sunlit grass ground plane, low-poly placeholder player car primitive (facing `-Z`) locked to spline `t` + `lateralOffset`.
-- [ ] Build `src/cameraRig.js`: smoothed third-person chase cam (default, offset `(0, 2.5, 6)`), mid-race toggle to first-person hood cam (offset `(0, 1.1, -0.5)`, hides car body), top HUD camera toggle button (`>= 44px`, stops propagation) + desktop `C` key, `localStorage` persistence (`trackracer:camera`), FOV boost in both modes, subtler roll in chase mode, zero per-frame allocations.
-- [ ] Implement auto-acceleration, left/right steering (whole screen halves + keyboard), translucent bottom-left arrow indicators that highlight while pressed, and off-road slowdown.
+- [x] Build `src/trackBuilder.js`: convert 2D points to `THREE.CatmullRomCurve3` and generate a flat `BufferGeometry` road ribbon with procedural asphalt/curb canvas texture and bright daytime ground/sky, plus self-intersection detection in `drawPad.js`.
+- [x] Build `src/raceScene.js`: Three.js scene, daytime sky/fog, sunlit grass ground plane, low-poly placeholder player car primitive (facing `-Z`) locked to spline `t` + `lateralOffset`, `webglcontextlost`/`restored`, dev-only `F3` overlay, and full `.dispose()`.
+- [x] Build `src/config.js` & `src/cameraRig.js`: smoothed third-person chase cam (default, offset `(0, 2.5, 6)`), mid-race toggle to first-person hood cam (offset `(0, 1.1, -0.5)`, hides car body), top HUD camera toggle button (`>= 44px`, stops propagation) + desktop `C` key, `localStorage` persistence (`trackracer:camera`), FOV boost in both modes, subtler roll in chase mode, zero per-frame allocations.
+- [x] Implement auto-acceleration, left/right steering (whole screen halves + keyboard), translucent bottom-left arrow indicators that highlight while pressed, speedometer (`KM/H`), temporary Back to Draw, and off-road slowdown.
 - **Exit criteria:** drawing any loop and hitting **Race!** drops you behind your car on a flat, glitch-free 3D road you can drive around at 60 FPS in either chase or hood view.
 
 ## Phase 3: AI Bots, Laps & Complete Race Loop

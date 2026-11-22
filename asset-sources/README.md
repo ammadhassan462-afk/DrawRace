@@ -11,3 +11,4 @@ Raw downloaded asset packs live here and are **gitignored** (never committed, ne
 | `textures/Grass001_1K-JPG/` & `Road007_1K-JPG/` | ambientCG PBR packs (`ambientcg.com`) | **CC0 1.0** (no file bundled) | No |
 | `ui/*.svg` | Lucide Icons (`lucide.dev`) | **ISC License** (non-CC0, no file bundled) | Keep ISC license notice if redistributed |
 | `audio/**/*.mp3` | Pixabay / Freesound downloads | **Unverified / non-CC0** (no license file bundled) | Verify each track before Phase 4; add credits if CC-BY |
+

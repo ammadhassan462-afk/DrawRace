@@ -273,6 +273,66 @@
       </footer>
     </main>
 
+    <!-- RACE STATE (Phase 2: driving, camera toggle, steering indicators, speedometer, Back to Draw) -->
+    <section id="race-screen" class="screen race-screen" aria-label="3D Race" hidden>
+      <canvas id="race-canvas" aria-label="3D Race Track"></canvas>
+
+      <div class="race-hud race-hud--top">
+        <button id="btn-race-back" class="btn btn--secondary race-btn-back" type="button">
+          &larr; Back to Draw
+        </button>
+
+        <button
+          id="btn-camera-toggle"
+          class="race-cam-btn"
+          type="button"
+          aria-label="Toggle camera (Chase / Hood)"
+          title="Toggle camera (C)"
+        >
+          <svg
+            class="race-cam-icon"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2.2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
+          <span id="camera-mode-label" class="race-cam-label">CHASE</span>
+        </button>
+      </div>
+
+      <!-- Bottom-left translucent steering arrow indicators (visual feedback; whole halves steer) -->
+      <div class="steer-indicators" aria-hidden="true">
+        <div id="steer-ind-left" class="steer-ind">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </div>
+        <div id="steer-ind-right" class="steer-ind">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </div>
+      </div>
+
+      <!-- Bottom-right speedometer arc + KM/H -->
+      <div class="speedo" aria-label="Speedometer">
+        <svg class="speedo-arc" viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="speedo-track" cx="60" cy="60" r="50" />
+          <circle id="speedo-fill" class="speedo-fill" cx="60" cy="60" r="50" />
+        </svg>
+        <div class="speedo-readout">
+          <span class="speedo-unit">KM/H</span>
+          <span id="speedo-value" class="speedo-value">0</span>
+        </div>
+      </div>
+    </section>
+
     <script type="module" src="/src/main.js"></script>
   </body>
 </html>

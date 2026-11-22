@@ -1,3 +1,5 @@
+import { hasSelfIntersection } from './trackBuilder.js';
+
 const MIN_POINT_DISTANCE_PX = 18;
 const MIN_POINT_DISTANCE_SQ = MIN_POINT_DISTANCE_PX * MIN_POINT_DISTANCE_PX;
 const MIN_TRACK_POINTS = 12;
@@ -121,6 +123,15 @@ export class DrawPad {
         isClosed: true,
         isValid: false,
         reason: 'Loop is too flat — draw a wider closed circuit',
+      };
+    }
+
+    if (hasSelfIntersection(this.points)) {
+      return {
+        pointCount,
+        isClosed: true,
+        isValid: false,
+        reason: 'Track crosses itself, redraw',
       };
     }
 

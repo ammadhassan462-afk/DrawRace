@@ -16,7 +16,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - **Phase 1 restyle:** Restyled draw pad to match mockup (`#082858` navy blueprint grid, checkered corner decorations, electric-blue neon stroke, dark slate-gray Clear button with trash icon, glossy blue Race! button with crossed checkered-flag icon).
 - **Asset pipeline (`asset-sources/` & `public/assets/`):** Moved all raw asset zips and packs out of `public/` into gitignored `asset-sources/` (with `asset-sources/README.md`), unzipped packs, measured GLB triangle counts and file sizes in `docs/ASSETS.md`, verified Safari MP3 vs Ogg support, and copied only Phase 1 menu SVG icons (`play.svg`, `volume-2.svg`) into `public/assets/ui/`.
 - **Main Menu (`src/menu.js`, pulled forward into Phase 1):** Added `MENU` state (`MENU → DRAW`) matching `menu-track-racer.png` with inline SVG/CSS logo, `#menu-backdrop` daytime scenery placeholder, yellow **Play** CTA, blue **Settings** (`trackracer:sound` persistence) and **Help** modals, bottom-left tagline pill, and **← Menu** return from Draw Pad.
+- **Phase 2 (3D Track Builder & Driving):**
+  - Added [`src/config.js`](../src/config.js) with centralized tunable constants for track, driving physics, camera rig, and daytime palette.
+  - Built [`src/trackBuilder.js`](../src/trackBuilder.js): 2D → 300×300 XZ normalization, closed `CatmullRomCurve3`, flat `BufferGeometry` road ribbon + merged red/white curb strips + checkered start/finish strip + ground plane, procedural 512×512 canvas textures, closed-loop self-intersection rejection (`"Track crosses itself, redraw"` in `drawPad.js`), zero-allocation spline helpers, and `.dispose()`.
+  - Built [`src/cameraRig.js`](../src/cameraRig.js): smoothed chase cam default `(0, 2.5, 6)` and hood cam toggle `(0, 1.1, -0.5)` (hides car body), `C` key + top HUD toggle (`>= 48px`, stops propagation), `trackracer:camera` persistence, turn roll, and speed FOV boost.
+  - Built [`src/raceScene.js`](../src/raceScene.js): WebGLRenderer (DPR cap `1.5`, shadows disabled), daytime sky/fog/lights, low-poly blue/white-striped placeholder player car (facing `-Z`), auto-acceleration, whole-half touch + keyboard steering with bottom-left arrow highlights, off-road slowdown (`0.6x`) + camera rumble, throttled `KM/H` arc speedometer, temporary **Back to Draw** with full `.dispose()`, `webglcontextlost`/`restored`, and tree-shaken dev-only `F3` perf overlay.
 
 ### Planned
-- Phase 2: 3D track builder, player car, chase/hood camera rig, and driving.
+- Phase 3: AI bots, laps, countdown, finish screen, and complete race loop.
 - See [PHASES.md](PHASES.md) for the full roadmap.
