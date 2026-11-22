@@ -8,12 +8,12 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
                      └──────────────────────────("Draw New Track")──────────────────────┘
 ```
 
-## 1. `MENU` — Title Screen
-- **Visuals:** Track Racer logo, tagline (*"Draw • Race • Win!"*), bright daytime arcade backdrop.
-- **Controls:**
-  - Large **Play** button → transitions to `DRAW`.
-  - **Settings** → toggles sound on/off (`trackracer:sound`).
-  - **Help** → opens a simple controls/how-to-play overlay.
+## 1. `MENU` — Title Screen *(Implemented in Phase 1)*
+- **Visuals:** Track Racer inline SVG/CSS logo top-left, tagline pill (*"Draw • Race • Win!"* with star) bottom-left, `#menu-backdrop` CSS sky + SVG hills/pines/road container (swappable for a 3D car showroom in Phase 4).
+- **Controls (right column, landscape-first):**
+  - Large glossy yellow **Play** button → transitions to `DRAW` (which includes a **← Menu** back button).
+  - Glossy blue **Settings** → opens modal with Sound On/Off toggle saved to `localStorage` (`trackracer:sound`, default on) and **Close** button.
+  - Glossy blue **Help** → opens modal with 3-step guide, mobile/desktop controls, and **Close** button.
 - **Out of MVP scope:** player profile, coins/shop, High Scores, Stats, accounts.
 
 ## 2. `DRAW` — 2D Canvas Mode

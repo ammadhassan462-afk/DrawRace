@@ -4,10 +4,10 @@
 
 | Phase | Focus | Status |
 |---|---|---|
-| 0 | Workspace setup | ☑ |
-| 1 | 2D draw pad, spline validation, mockup restyle | ☑ |
+| 0 | Workspace setup & asset pipeline | ☑ |
+| 1 | Main menu, 2D draw pad, spline validation & mockup restyle | ☑ |
 | 2 | 3D track builder, player car, chase/hood camera rig, driving | ☐ |
-| 3 | Title menu, AI bots, laps, finish screen & complete race loop | ☐ |
+| 3 | AI bots, laps, finish screen & complete race loop | ☐ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 
@@ -15,13 +15,15 @@
 - [x] Scaffold Vite 8.x vanilla JS project at workspace root and `npm install three`.
 - [x] Add `vite.config.js` with `base: './'`.
 - [x] Create `src/` folder structure and initialize Git (`git init`).
+- [x] Move raw asset packs into gitignored `asset-sources/`, inventory sizes/licenses/GLB triangle counts in `docs/ASSETS.md`, and keep `public/assets/` minimal.
 
-## Phase 1: 2D Draw Pad & Spline Validation
+## Phase 1: Main Menu, 2D Draw Pad & Spline Validation
 - [x] Build `index.html`, `style.css` (`100vw/100vh`, `touch-action: none`, safe-area padding).
+- [x] Build `src/menu.js`: `MENU` state (pulled forward from Phase 3) with Track Racer logo, tagline (*Draw • Race • Win!*), glossy yellow **Play** button (→ `DRAW`), **Settings** (Sound On/Off persisted in `trackracer:sound`), **Help** overlay, and `#menu-backdrop` placeholder for Phase 4 3D showroom.
 - [x] Build `src/drawPad.js`: capture pointer events, filter points `< 18px` apart, draw smooth preview line, auto-close loop on `pointerup`.
 - [x] Add `[Clear]` and `[Race!]` buttons with minimum-length validation (`>= 12` points).
 - [x] Style the draw screen and buttons to match the mockup (dark-blue grid, neon blue stroke, Clear with trash icon in dark slate-gray, Race! with checkered-flag icon in glossy blue, checkered corner decorations).
-- **Exit criteria:** you can draw smooth loops with mouse or phone touch without page scrolling.
+- **Exit criteria:** you can navigate the title menu, toggle settings/help, tap Play, and draw smooth loops with mouse or phone touch without page scrolling.
 
 ## Phase 2: 3D Track Builder & Driving
 - [ ] Build `src/trackBuilder.js`: convert 2D points to `THREE.CatmullRomCurve3` and generate a flat `BufferGeometry` road ribbon with procedural asphalt/curb canvas texture and bright daytime ground/sky.
@@ -30,8 +32,7 @@
 - [ ] Implement auto-acceleration, left/right steering (whole screen halves + keyboard), translucent bottom-left arrow indicators that highlight while pressed, and off-road slowdown.
 - **Exit criteria:** drawing any loop and hitting **Race!** drops you behind your car on a flat, glitch-free 3D road you can drive around at 60 FPS in either chase or hood view.
 
-## Phase 3: Menu, AI Bots, Laps & Complete Race Loop
-- [ ] Build `src/menu.js`: `MENU` state with Track Racer logo, tagline (*Draw • Race • Win!*), **Play** button (→ `DRAW`), **Settings** (sound on/off), and **Help** overlay.
+## Phase 3: AI Bots, Laps & Complete Race Loop
 - [ ] Build `src/bots.js`: spawn 4 low-poly placeholder bot cars moving along `t` at varied speeds with sinusoidal weaving and simple bump slowdown.
 - [ ] Wire `src/main.js` state machine: `MENU → DRAW → COUNTDOWN → RACE → FINISH`.
 - [ ] Add HUD: vertical `3-2-1-GO!` countdown over chase-cam grid, lap counter (3 laps), live race position (`POS 2/5` yellow numeral), speedometer arc gauge, and 2D mini-map overlay.

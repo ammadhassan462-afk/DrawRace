@@ -2,8 +2,11 @@ node_modules
 dist
 .DS_Store
 
+# Raw asset packs (never ship or commit raw packs; keep README.md tracked)
+asset-sources/*
+!asset-sources/README.md
+
 # Android / Capacitor build outputs
 android/.gradle
 android/build
 android/app/build
-

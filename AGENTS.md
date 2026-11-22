@@ -24,4 +24,5 @@
 3. **Zero `ExtrudeGeometry`:** always build the 3D road as a flat `BufferGeometry` ribbon from `curve.getSpacedPoints()` to prevent twisting on sharp turns.
 4. **Mobile performance first:** cap `devicePixelRatio` at `1.5`. No real-time shadows (`castShadow = false`). No `new THREE.Vector3()` allocations inside `requestAnimationFrame`.
 5. **Relative paths:** keep `base: './'` in `vite.config.js` so Capacitor loads local assets offline.
-6. **Verify after editing:** state exactly what changed and how to test it in `npm run dev`.
+6. **Asset hygiene:** Raw packs live in `asset-sources/` (gitignored, never referenced by code). Only files copied into `public/assets/` may be used. Check `docs/ASSETS.md` before using an asset.
+7. **Verify after editing:** state exactly what changed and how to test it in `npm run dev`.

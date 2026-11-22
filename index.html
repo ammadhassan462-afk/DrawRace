@@ -10,12 +10,219 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
-    <main id="draw-screen" class="screen">
+    <!-- MENU STATE -->
+    <section id="menu-screen" class="screen menu-screen" aria-label="Main Menu">
+      <!-- Swappable backdrop container (Phase 4 replaces this with a 3D car showroom) -->
+      <div id="menu-backdrop" class="menu-backdrop" aria-hidden="true">
+        <svg class="menu-scenery" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMax slice">
+          <!-- Soft daytime clouds -->
+          <g fill="rgba(255,255,255,0.82)">
+            <ellipse cx="190" cy="140" rx="74" ry="26" />
+            <ellipse cx="235" cy="126" rx="52" ry="24" />
+            <ellipse cx="970" cy="165" rx="88" ry="28" />
+            <ellipse cx="1025" cy="148" rx="58" ry="26" />
+            <ellipse cx="760" cy="215" rx="46" ry="16" />
+          </g>
+
+          <!-- Distant flat mountain backdrop -->
+          <polygon points="0,460 170,315 340,430 520,285 690,410 860,265 1060,400 1280,295 1280,500 0,500" fill="#6E9AD8" opacity="0.72" />
+          <polygon points="80,465 250,340 430,455 640,320 820,445 1010,335 1280,450 1280,515 0,515" fill="#5A89CB" opacity="0.6" />
+
+          <!-- Sunlit rolling green hills -->
+          <path d="M0,455 Q240,395 520,445 T1040,425 Q1170,410 1280,440 L1280,560 L0,560 Z" fill="#5DB234" />
+          <path d="M0,485 Q320,445 640,480 T1280,465 L1280,590 L0,590 Z" fill="#6CC03C" />
+
+          <!-- Low-poly stylized pine trees -->
+          <g fill="#2E7D32">
+            <!-- Left cluster -->
+            <polygon points="95,335 55,445 135,445" />
+            <polygon points="95,375 45,480 145,480" fill="#256B29" />
+            <polygon points="185,370 152,460 218,460" />
+            <polygon points="185,405 144,485 226,485" fill="#256B29" />
+            <polygon points="265,400 240,475 290,475" />
+            <!-- Right cluster -->
+            <polygon points="1185,330 1142,450 1228,450" />
+            <polygon points="1185,375 1132,485 1238,485" fill="#256B29" />
+            <polygon points="1075,380 1044,468 1106,468" />
+            <polygon points="995,405 972,475 1018,475" />
+            <!-- Mid-distance pines -->
+            <polygon points="560,405 540,465 580,465" fill="#36883B" />
+            <polygon points="625,412 608,465 642,465" fill="#36883B" />
+          </g>
+
+          <!-- Perspective arcade asphalt road strip -->
+          <polygon points="0,535 1280,505 1280,720 0,720" fill="#686878" />
+          <!-- Top road edge red/white curb -->
+          <polygon points="0,524 1280,494 1280,507 0,537" fill="#FFFFFF" />
+          <g fill="#E53935">
+            <polygon points="0,524 90,522 90,535 0,537" />
+            <polygon points="180,520 270,518 270,531 180,533" />
+            <polygon points="360,516 450,514 450,527 360,529" />
+            <polygon points="540,511 630,509 630,522 540,524" />
+            <polygon points="720,507 810,505 810,518 720,520" />
+            <polygon points="900,503 990,501 990,514 900,516" />
+            <polygon points="1080,499 1170,497 1170,510 1080,512" />
+          </g>
+          <!-- Dashed white center line -->
+          <g fill="rgba(255,255,255,0.75)">
+            <polygon points="70,612 185,607 192,616 74,621" />
+            <polygon points="290,602 415,596 422,605 294,611" />
+            <polygon points="525,591 660,584 666,593 529,600" />
+            <polygon points="775,579 920,572 925,580 778,587" />
+            <polygon points="1030,566 1185,558 1190,566 1034,574" />
+          </g>
+        </svg>
+      </div>
+
+      <div class="menu-layout">
+        <!-- Top-left: Track Racer Logo -->
+        <header class="menu-brand">
+          <div class="logo-lockup" aria-label="Track Racer">
+            <div class="logo-row logo-row--top">
+              <span class="logo-word logo-word--track">Track</span>
+              <svg class="logo-flag" viewBox="0 0 64 46" aria-hidden="true">
+                <g transform="skewX(-14) translate(8, 2)">
+                  <rect x="0" y="0" width="46" height="32" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="4" />
+                  <rect x="2" y="2" width="10.5" height="9.5" fill="#122038" />
+                  <rect x="23" y="2" width="10.5" height="9.5" fill="#122038" />
+                  <rect x="12.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+                  <rect x="33.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+                  <rect x="2" y="21" width="10.5" height="9" fill="#122038" />
+                  <rect x="23" y="21" width="10.5" height="9" fill="#122038" />
+                </g>
+              </svg>
+            </div>
+            <div class="logo-row logo-row--bottom">
+              <span class="logo-word logo-word--racer">Racer</span>
+            </div>
+          </div>
+        </header>
+
+        <!-- Right column: Primary Play CTA + Settings & Help -->
+        <nav class="menu-actions" aria-label="Menu Actions">
+          <button id="btn-menu-play" class="btn btn--cta-yellow menu-btn-play" type="button">
+            <img class="btn-icon btn-icon--dark" src="./assets/ui/play.svg" alt="" aria-hidden="true" />
+            <span>Play</span>
+          </button>
+
+          <button id="btn-menu-settings" class="btn btn--primary menu-btn-sub" type="button">
+            <svg
+              class="btn-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="3" />
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+            </svg>
+            <span>Settings</span>
+          </button>
+
+          <button id="btn-menu-help" class="btn btn--primary menu-btn-sub" type="button">
+            <svg
+              class="btn-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.4"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+              <line x1="12" y1="17" x2="12.01" y2="17" />
+            </svg>
+            <span>Help</span>
+          </button>
+        </nav>
+
+        <!-- Bottom-left tagline pill -->
+        <div class="menu-tagline">
+          <svg class="tagline-star" viewBox="0 0 24 24" aria-hidden="true">
+            <polygon
+              points="12,2 15.1,8.3 22,9.3 17,14.1 18.2,21 12,17.7 5.8,21 7,14.1 2,9.3 8.9,8.3"
+              fill="#F8C808"
+              stroke="#B87400"
+              stroke-width="1.2"
+              stroke-linejoin="round"
+            />
+          </svg>
+          <span>Draw &bull; Race &bull; Win!</span>
+        </div>
+      </div>
+
+      <!-- Settings Modal -->
+      <div id="modal-settings" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
+        <div class="modal-card">
+          <h2 id="settings-title" class="modal-title">Settings</h2>
+          <div class="modal-body">
+            <button id="btn-sound-toggle" class="btn btn--primary btn--sound" type="button" aria-pressed="true">
+              <img id="icon-sound-on" class="btn-icon btn-icon--white" src="./assets/ui/volume-2.svg" alt="" aria-hidden="true" />
+              <svg
+                id="icon-sound-off"
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                hidden
+              >
+                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                <line x1="23" y1="9" x2="17" y2="15" />
+                <line x1="17" y1="9" x2="23" y2="15" />
+              </svg>
+              <span id="sound-state-label">Sound: ON</span>
+            </button>
+            <p class="modal-note">Preference is saved automatically. Audio effects arrive in Phase 4.</p>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn--secondary modal-close-btn" type="button" data-close-modal>Close</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Help Modal -->
+      <div id="modal-help" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+        <div class="modal-card">
+          <h2 id="help-title" class="modal-title">How to Play</h2>
+          <div class="modal-body">
+            <ol class="help-steps">
+              <li><strong>Draw a loop:</strong> sketch any closed circuit with your finger or mouse.</li>
+              <li><strong>Race against bots:</strong> your car accelerates automatically—stay on the asphalt!</li>
+              <li><strong>Finish 3 laps:</strong> cross the checkered line first for a podium finish.</li>
+            </ol>
+            <div class="help-controls">
+              <p><strong>Mobile:</strong> Hold the left or right half of the screen to steer.</p>
+              <p><strong>Desktop:</strong> Press <code>A</code>/<code>D</code> or <code>&larr;</code>/<code>&rarr;</code> to steer.</p>
+            </div>
+          </div>
+          <div class="modal-footer">
+            <button class="btn btn--secondary modal-close-btn" type="button" data-close-modal>Close</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- DRAW STATE -->
+    <main id="draw-screen" class="screen" hidden>
       <canvas id="draw-canvas" aria-label="Track drawing pad"></canvas>
 
       <header class="draw-hud draw-hud--top">
-        <p id="draw-prompt" class="draw-prompt">Draw a closed loop track</p>
-        <p id="draw-hint" class="draw-hint" aria-live="polite"></p>
+        <button id="btn-draw-back" class="btn btn--secondary btn--back" type="button" aria-label="Back to Menu">
+          &larr; Menu
+        </button>
+        <div class="draw-prompt-wrap">
+          <p id="draw-prompt" class="draw-prompt">Draw a closed loop track</p>
+          <p id="draw-hint" class="draw-hint" aria-live="polite"></p>
+        </div>
       </header>
 
       <footer class="draw-hud draw-hud--bottom">
@@ -46,7 +253,6 @@
             fill="none"
             aria-hidden="true"
           >
-            <!-- Left crossed flag pole & checkered cloth -->
             <line x1="18" y1="21" x2="9" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
             <g transform="translate(8.5, 4.5) rotate(-28)">
               <rect x="-8" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
@@ -54,7 +260,6 @@
               <rect x="-2.7" y="0" width="2.7" height="3" fill="#0848A8" />
               <rect x="-5.4" y="3" width="2.7" height="3" fill="#0848A8" />
             </g>
-            <!-- Right crossed flag pole & checkered cloth -->
             <line x1="10" y1="21" x2="19" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
             <g transform="translate(19.5, 4.5) rotate(28)">
               <rect x="0" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
