@@ -35,14 +35,23 @@ export const CONFIG = {
     brakeBaseDecel: 36,       // Initial progressive braking decel (world units/sec^2)
     brakeRampRate: 0.85,      // Progressive brake buildup per second held
     brakeMaxMult: 1.65,       // Max progressive brake multiplier (~59.4 units/sec^2)
+    brakeTurnReduction: 0.78, // Longitudinal brake sharing while turning/drifting (preserves straight brake)
+    brakeDriftGripShift: 0.35, // Lateral grip budget shift when braking into a turn (enables drift sustain)
     reverseAccel: 18,         // Reverse acceleration rate
     reverseRecoveryDecel: 64, // Snappy deceleration when pressing gas while reversing
-    coastAeroDrag: 0.032,     // Nonlinear aerodynamic coasting drag coefficient (|v|^1.5)
-    coastRollDrag: 4.2,       // Low-speed rolling resistance so car stops cleanly
+    coastAeroDrag: 0.016,     // Nonlinear aerodynamic coasting drag coefficient (|v|^1.5)
+    coastRollDrag: 3.0,       // Low-speed rolling resistance so car stops cleanly
     offRoadSpeedFactor: 0.45, // ~45% top speed on grass (never stops the car)
     offRoadDecel: 26,         // Smooth speed bleed when driving onto grass above off-road cap
     gripOnRoad: 11.0,         // Lateral velocity damping on asphalt (crisp)
     gripOffRoad: 4.2,         // Lateral velocity damping on grass (slight slide)
+    lateralGripLimit: 38.0,   // Centripetal demand (|v * yawRate|) threshold on asphalt before sliding
+    slideGripReduction: 0.62, // Fraction of lateral grip lost at full slide (0..0.8, keeps grip > 0)
+    slideBuildRate: 4.5,      // Progressive slide buildup rate when over grip limit
+    slideRecoverRate: 3.2,    // Gradual grip recovery rate when cornering demand drops
+    countersteerAssist: 1.4,  // Extra lateral damping & recovery boost when countersteering
+    maxSlipRatio: 0.42,       // Max |vLateral| / |vForward| clamp (prevents uncontrollable spins)
+    visualSlipMax: 0.18,      // Max subtle render-only car body slip yaw (~10.3 deg, clamped)
     yawRateMinSpeed: 0.5,     // Below this speed, yaw rate ramps to 0 (no spinning in place)
     yawRatePeakSpeed: 14,     // Speed at which steering reaches full yaw authority
     yawRateMax: 2.25,         // Peak yaw rate (rad/s)

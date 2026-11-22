@@ -304,9 +304,12 @@ export class RaceScene {
     this.player.vz = 0;
     this.player.yaw = Math.atan2(-_spawnTan.x, -_spawnTan.z);
     this.player.speed = 0;
+    this.player.lateralSpeed = 0;
     this.player.yawRate = 0;
     this.player.steerValue = 0;
     this.player.brakeHoldTime = 0;
+    this.player.slideFactor = 0;
+    this.player.visualSlipYaw = 0;
     this.player.t = startT;
     this.player.lateralDist = 0;
     this.player.offRoadFactor = 0;
@@ -616,7 +619,8 @@ export class RaceScene {
 
   _syncPlayerCarTransform() {
     this.playerCarMesh.position.set(this.player.x, 0, this.player.z);
-    this.playerCarMesh.rotation.set(0, this.player.yaw, 0);
+    // Subtle render-only visual slip angle layered on top of physical yaw (camera follows physical yaw)
+    this.playerCarMesh.rotation.set(0, this.player.yaw + this.player.visualSlipYaw, 0);
   }
 
   _tick(now) {

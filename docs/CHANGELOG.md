@@ -35,6 +35,10 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
   - Updated pure [`src/playerPhysics.js`](../src/playerPhysics.js) and [`src/config.js`](../src/config.js) with steering yaw inertia, asymmetric steering centering, progressive braking, nonlinear $|v|^{1.5}$ aerodynamic coasting drag + low-speed rolling resistance, and smooth reverse-to-forward / forward-to-reverse transitions (zero jitter near zero).
   - Added deterministic headless Node test suite [`scripts/testPhysics.mjs`](../scripts/testPhysics.mjs) (`npm run test:physics`, 8/8 test groups passing including 30/60/144 FPS independence).
   - Added development-only live physics tuning panel [`src/devTuningPanel.js`](../src/devTuningPanel.js) (toggled via `F4` in dev, verified completely tree-shaken out of production builds).
+- **Phase 3.8 (Physics Stage 2 — Lateral Grip, Slip & Drift):**
+  - Implemented grip-budget cornering, progressive lateral slip, countersteering recovery, gradual grip recovery, and clamped slip ceiling in pure [`src/playerPhysics.js`](../src/playerPhysics.js) and [`src/config.js`](../src/config.js).
+  - Integrated subtle render-only `visualSlipYaw` on the player car mesh in [`src/raceScene.js`](../src/raceScene.js) (decoupled from physical heading and camera).
+  - Extended the dev-only `F4` tuning panel (`src/devTuningPanel.js`) with 6 Stage 2 controls and live `Slide` / `vLat` telemetry, and expanded [`scripts/testPhysics.mjs`](../scripts/testPhysics.mjs) to 13 deterministic test groups.
 
 ### Planned
 - Phase 4: Polish, `.glb` car & scenery assets, and Web Audio SFX.

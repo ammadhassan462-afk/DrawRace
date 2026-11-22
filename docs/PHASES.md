@@ -11,6 +11,7 @@
 | 3.5 | Manual driving, wider road, pedals & free-roam physics | ☑ |
 | 3.6 | Arcade physics research & audit (`docs/PHYSICS_RESEARCH.md`) | ☑ |
 | 3.7 | Physics Foundation — Stage 1 (yaw inertia, progressive brake, aero drag, test harness, dev tuning panel) | ☑ |
+| 3.8 | Physics Stage 2 — Lateral grip budget, progressive slip, countersteering & subtle visual slip | ☑ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 
@@ -58,6 +59,14 @@
 - [x] Add deterministic headless Node physics test harness (`scripts/testPhysics.mjs`, `npm run test:physics`).
 - [x] Add development-only live physics tuning panel (`src/devTuningPanel.js`, toggled with `F4`, verified stripped from production bundle).
 - **Exit criteria:** all 8 physics test groups pass (including 30/60/144 FPS independence within 2%), production build excludes dev panel cleanly, and existing Phase 3.5 race loop remains intact.
+
+## Phase 3.8: Physics Stage 2 — Lateral Grip, Slip & Drift
+- [x] Implement grip-budget cornering (`lateralGripLimit`, `slideGripReduction`, `slideBuildRate`, `slideRecoverRate`) in pure `src/playerPhysics.js` so normal turns stay planted while aggressive high-speed corners develop progressive, bounded lateral slip (`maxSlipRatio`).
+- [x] Implement countersteering recovery (`countersteerAssist`) and gradual grip recovery (accelerated on throttle lift-off) without instant snapping or uncontrollable spins.
+- [x] Integrate subtle, clamped, render-only visual slip angle (`visualSlipYaw`, `visualSlipMax`) on `playerCarMesh` in `src/raceScene.js`, decoupled from physical yaw and camera heading.
+- [x] Extend dev-only `F4` tuning panel (`src/devTuningPanel.js`) with compact Stage 2 sliders and `Slide` / `vLat` telemetry (verified stripped from production bundle).
+- [x] Expand `scripts/testPhysics.mjs` to 13 test groups covering grip-budget cornering, progressive slip, countersteering, grip recovery, sustained-turn stability, and 30/60/144 FPS slide independence.
+- **Exit criteria:** all 13 physics tests and 10 track tests pass, production build excludes dev panel cleanly, Stage 3 remains untouched.
 
 ## Phase 4: Polish, Assets & Audio
 - [ ] Replace placeholder player and bot primitives with low-poly `.glb` cars from `public/assets/models/` (pick a blue/white-striped look for the player car, recolor via material if needed; distinct bot colors).

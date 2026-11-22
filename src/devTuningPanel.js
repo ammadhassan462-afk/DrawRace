@@ -1,6 +1,7 @@
 import { CONFIG } from './config.js';
 
 const TUNING_FIELDS = [
+  // Stage 1: Steering & Longitudinal
   { key: 'steerTurnRate', label: 'Steer Turn', min: 4, max: 24, step: 0.5 },
   { key: 'steerReturnRate', label: 'Steer Return', min: 6, max: 30, step: 0.5 },
   { key: 'yawAccelRate', label: 'Yaw Inertia', min: 5, max: 25, step: 0.5 },
@@ -11,6 +12,13 @@ const TUNING_FIELDS = [
   { key: 'coastAeroDrag', label: 'Aero Drag', min: 0.005, max: 0.08, step: 0.002 },
   { key: 'coastRollDrag', label: 'Roll Drag', min: 1.0, max: 12.0, step: 0.2 },
   { key: 'reverseRecoveryDecel', label: 'Rev Recov', min: 24, max: 100, step: 2 },
+  // Stage 2: Lateral Grip, Slip & Drift
+  { key: 'gripOnRoad', label: 'Lateral Grip', min: 4, max: 18, step: 0.5 },
+  { key: 'lateralGripLimit', label: 'Grip Limit', min: 18, max: 65, step: 1 },
+  { key: 'slideBuildRate', label: 'Slide Build', min: 1.0, max: 10.0, step: 0.25 },
+  { key: 'slideRecoverRate', label: 'Slide Recov', min: 1.0, max: 10.0, step: 0.25 },
+  { key: 'countersteerAssist', label: 'Countersteer', min: 0, max: 3.0, step: 0.1 },
+  { key: 'visualSlipMax', label: 'Visual Slip', min: 0, max: 0.35, step: 0.01 },
 ];
 
 /**
@@ -146,6 +154,7 @@ export function createDevTuningPanel(getPlayer) {
     telemetry.textContent =
       `Spd: ${kmh} km/h (${p.speed.toFixed(1)})\n` +
       `YawR: ${p.yawRate.toFixed(2)}  Str: ${p.steerValue.toFixed(2)}\n` +
+      `Slide: ${p.slideFactor.toFixed(2)}  vLat: ${p.lateralSpeed.toFixed(1)}\n` +
       `Surf: ${surface} (${p.offRoadFactor.toFixed(2)})`;
   }
 
