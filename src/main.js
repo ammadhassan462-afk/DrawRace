@@ -35,5 +35,5 @@ btnRace.addEventListener('click', () => {
 
   const normalizedPoints = drawPad.getNormalizedPoints(300);
   // Phase 1 placeholder: Phase 2 will pass these points into trackBuilder + raceScene.
-  console.log('[Draw Racer] Normalized track points (300x300 XZ):', normalizedPoints);
+  console.log('[Track Racer] Normalized track points (300x300 XZ):', normalizedPoints);
 });

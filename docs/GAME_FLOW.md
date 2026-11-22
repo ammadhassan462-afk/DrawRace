@@ -1,36 +1,54 @@
-# GAME_FLOW — Core Loop & States
+# GAME_FLOW — Track Racer Core Loop & States
 
 ## State Machine
 ```
-DRAW ──("Race!" tapped)──▶ COUNTDOWN ──(3 sec)──▶ RACE ──(Lap 3 done)──▶ FINISH
-  ▲                            ▲                                            │
-  │                            └──────────("Race Again" tapped)─────────────┤
-  └─────────────────────("Draw New Track" tapped)───────────────────────────┘
+MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 sec)──▶ RACE ──(Lap 3 done)──▶ FINISH
+                     ▲                    ▲                                             │
+                     │                    └──────────────("Race Again")─────────────────┤
+                     └──────────────────────────("Draw New Track")──────────────────────┘
 ```
 
-## 1. `DRAW` — 2D Canvas Mode
-- **Visuals:** fullscreen blueprint / dark-grid canvas. Top prompt: *"Draw a closed loop track"*.
-- **Input:** single finger or mouse drag draws a glowing neon stroke. The loop auto-closes visually on release.
-- **Controls:** `[Clear]` resets the canvas. `[Race!]` is enabled only when the track is valid.
-- **Transition:** on `[Race!]`, convert 2D canvas coordinates to normalized 3D XZ world coordinates (scaled to e.g. `300×300` units), build the 3D road mesh, hide the 2D canvas, show the 3D canvas and HUD.
+## 1. `MENU` — Title Screen
+- **Visuals:** Track Racer logo, tagline (*"Draw • Race • Win!"*), bright daytime arcade backdrop.
+- **Controls:**
+  - Large **Play** button → transitions to `DRAW`.
+  - **Settings** → toggles sound on/off (`trackracer:sound`).
+  - **Help** → opens a simple controls/how-to-play overlay.
+- **Out of MVP scope:** player profile, coins/shop, High Scores, Stats, accounts.
 
-## 2. `COUNTDOWN` — 3 seconds
-- **Visuals:** player camera sits at `t = 0` looking down the start straight. 3–5 AI bots lined up slightly ahead or beside.
-- **HUD:** large centered `3 → 2 → 1 → GO!`.
+## 2. `DRAW` — 2D Canvas Mode
+- **Visuals:** fullscreen dark-blue blueprint grid canvas with subtle checkered corner decorations. Top prompt: *"Draw a closed loop track"*.
+- **Input:** single finger or mouse drag draws a glowing neon blue stroke. The loop auto-closes visually on release.
+- **Controls:** `[Clear]` (dark slate-gray button with trash icon) resets the canvas. `[Race!]` (glossy blue button with checkered-flag icon) is enabled only when the track is valid (`>= 12` filtered points, closed loop).
+- **Transition:** on `[Race!]`, convert 2D canvas coordinates to normalized 3D XZ world coordinates (scaled to `300×300` units), build the 3D road mesh, hide the 2D canvas, show the 3D canvas and HUD.
+
+## 3. `COUNTDOWN` — 3 seconds
+- **Visuals:** third-person chase camera sits behind the player car at `t = 0`, showing the player car, 3–5 AI bots lined up ahead on the grid, and the Start/Finish arch gate.
+- **HUD:** large centered vertical stack `3 → 2 → 1 → GO!`.
 - **Input:** steering locked until `GO!`.
 
-## 3. `RACE` — First-Person 3D
-- **Controls**
-  - Mobile: hold left half = steer left, right half = steer right. Auto-accelerate.
-  - Desktop: `A`/`D` or arrow keys.
-- **Physics & feel**
-  - Player tracks `t` (`0.0 → 1.0` along the spline) and `lateralOffset` (`-roadHalfWidth → +roadHalfWidth`).
+## 4. `RACE` — 3D Arcade Racing
+- **Camera:** defaults to smoothed third-person **chase cam**; toggleable mid-race to first-person **hood cam** via the top HUD camera button (`>= 44px` touch target, stops pointer propagation so it never steers) or the `C` key on desktop. Saved in `localStorage` (`trackracer:camera`).
+- **Controls:**
+  - Mobile: hold **left half** of screen = steer left, **right half** = steer right (whole screen halves are touch zones). Auto-accelerate. Two translucent arrow indicators (`<` / `>`) at the bottom-left highlight while pressed.
+  - Desktop: `A`/`D` or `←`/`→` to steer, `C` to toggle camera. Auto-accelerate.
+- **Physics & feel:**
+  - Player car tracks `t` (`0.0 → 1.0` along the spline) and `lateralOffset` (`-roadHalfWidth → +roadHalfWidth`).
   - Off-road (`|lateralOffset| > roadHalfWidth`) cuts max speed by 40% and adds subtle camera rumble.
-  - Camera rolls slightly into turns and widens FOV at top speed.
-- **HUD:** top-left `LAP 1/3` · top-right `POS 2/5` · bottom-right `KM/H` · top-center mini-map of the drawn track with player and bot dots.
+  - Camera rolls into turns (subtler in chase mode, stronger in hood mode) and widens FOV at top speed in both modes.
+- **HUD:**
+  - Top-left: `LAP 1/3`
+  - Top-center: 2D mini-map of the drawn track with player and bot dots
+  - Top-right: `POS 2/5` (yellow rank numeral) + camera toggle button
+  - Bottom-left: translucent `<` / `>` steering indicators
+  - Bottom-right: speedometer arc gauge + `KM/H`
 
-## 4. `FINISH` — Results Overlay
-- **Visuals:** camera switches to a slow orbit or coast-down.
-- **HUD:** final placement (`1ST PLACE!`), total race time, and two buttons:
-  - `[Race Again]` → `COUNTDOWN` on the same track.
-  - `[Draw New Track]` → `DRAW`; disposes the old track.
+## 5. `FINISH` — Results Overlay
+- **Visuals:** camera switches to a slow coast-down or gentle orbit.
+- **HUD:**
+  - Trophy icon (podium) and placement ribbon (`1st PLACE!`, `2nd PLACE!`, `3rd PLACE!`, plus a non-podium variant for 4th+).
+  - Total race time (`Total Time: MM:SS.cc`).
+  - Capped 2D canvas/DOM confetti particle effect **for top 3 finishes only** (no WebGL post-processing).
+  - Two buttons:
+    - `[Race Again]` (glossy blue) → `COUNTDOWN` on the same track.
+    - `[Draw New Track]` (light/white) → `DRAW`; disposes the old track.

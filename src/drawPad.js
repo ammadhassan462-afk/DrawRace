@@ -8,16 +8,20 @@ const GRID_MINOR_STEP = 32;
 const GRID_MAJOR_EVERY = 4;
 
 const COLORS = {
-  bg: '#071222',
-  gridMinor: 'rgba(0, 196, 255, 0.08)',
-  gridMajor: 'rgba(0, 196, 255, 0.18)',
-  strokeGlow: 'rgba(0, 240, 255, 0.45)',
-  strokeOuter: '#00d8ff',
-  strokeCore: '#e6ffff',
-  closePreview: 'rgba(0, 240, 255, 0.45)',
-  startDot: '#39ff9e',
-  invalidGlow: 'rgba(255, 90, 120, 0.45)',
-  invalidStroke: '#ff5a78',
+  bg: '#082858',
+  bgEdge: '#051B40',
+  gridMinor: 'rgba(24, 72, 152, 0.34)',
+  gridMajor: 'rgba(24, 72, 152, 0.62)',
+  checkerDark: 'rgba(4, 24, 62, 0.55)',
+  checkerLight: 'rgba(40, 108, 208, 0.24)',
+  strokeGlow: '#045CFC',
+  strokeOuter: '#1E96FF',
+  strokeCore: '#B4FCFC',
+  strokeHot: '#FFFFFF',
+  closePreview: 'rgba(180, 252, 252, 0.45)',
+  startDot: '#FFFFFF',
+  invalidGlow: 'rgba(255, 90, 120, 0.55)',
+  invalidStroke: '#FF5A78',
 };
 
 export class DrawPad {
@@ -255,19 +259,32 @@ export class DrawPad {
     const ctx = this.ctx;
     const { width, height } = this;
 
-    // 1. Blueprint background
-    ctx.fillStyle = COLORS.bg;
+    // 1. Blueprint background with subtle radial depth vignette
+    const grad = ctx.createRadialGradient(
+      width * 0.5,
+      height * 0.48,
+      Math.min(width, height) * 0.12,
+      width * 0.5,
+      height * 0.5,
+      Math.max(width, height) * 0.72,
+    );
+    grad.addColorStop(0, COLORS.bg);
+    grad.addColorStop(1, COLORS.bgEdge);
+    ctx.fillStyle = grad;
     ctx.fillRect(0, 0, width, height);
 
     // 2. Blueprint grid (minor + major lines)
     this._drawGrid(ctx, width, height);
+
+    // 3. Subtle angled checkered corner decorations
+    this._drawCornerCheckers(ctx, width, height);
 
     if (this.points.length === 0) return;
 
     const status = this.validate();
     const isShortClosed = this.isClosed && !status.isValid;
 
-    // 3. Dashed closing guide while actively drawing a long-enough stroke
+    // 4. Dashed closing guide while actively drawing a long-enough stroke
     if (this.isDrawing && this.points.length >= MIN_TRACK_POINTS) {
       const first = this.points[0];
       const last = this.points[this.points.length - 1];
@@ -283,19 +300,49 @@ export class DrawPad {
       ctx.restore();
     }
 
-    // 4. Smooth glowing neon stroke
+    // 5. Smooth glowing neon stroke
     this._drawTrackStroke(ctx, isShortClosed);
 
-    // 5. Start-point indicator
+    // 6. Glowing white start-point indicator
     const start = this.points[0];
     ctx.save();
     ctx.beginPath();
-    ctx.arc(start.x, start.y, 7, 0, Math.PI * 2);
+    ctx.arc(start.x, start.y, 7.5, 0, Math.PI * 2);
     ctx.fillStyle = isShortClosed ? COLORS.invalidStroke : COLORS.startDot;
-    ctx.shadowColor = isShortClosed ? COLORS.invalidGlow : COLORS.startDot;
-    ctx.shadowBlur = 12;
+    ctx.shadowColor = isShortClosed ? COLORS.invalidGlow : COLORS.strokeGlow;
+    ctx.shadowBlur = 16;
     ctx.fill();
     ctx.restore();
+  }
+
+  _drawCornerCheckers(ctx, width, height) {
+    const cell = Math.max(14, Math.min(22, Math.round(Math.min(width, height) * 0.032)));
+    const cols = 4;
+    const rows = 5;
+    const corners = [
+      { x: 0, y: 0, angle: -0.22, sx: 1, sy: 1 },
+      { x: width, y: 0, angle: 0.22, sx: -1, sy: 1 },
+      { x: 0, y: height, angle: 0.22, sx: 1, sy: -1 },
+      { x: width, y: height, angle: -0.22, sx: -1, sy: -1 },
+    ];
+
+    for (let c = 0; c < corners.length; c += 1) {
+      const corner = corners[c];
+      ctx.save();
+      ctx.translate(corner.x, corner.y);
+      ctx.scale(corner.sx, corner.sy);
+      ctx.rotate(corner.angle);
+
+      for (let r = 0; r < rows; r += 1) {
+        const rowCols = Math.max(1, cols - Math.floor(r * 0.65));
+        for (let col = 0; col < rowCols; col += 1) {
+          ctx.fillStyle = (r + col) % 2 === 0 ? COLORS.checkerLight : COLORS.checkerDark;
+          ctx.fillRect(col * cell - cell * 0.5, r * cell - cell * 0.5, cell, cell);
+        }
+      }
+
+      ctx.restore();
+    }
   }
 
   _drawGrid(ctx, width, height) {
@@ -386,19 +433,27 @@ export class DrawPad {
     ctx.lineJoin = 'round';
     ctx.lineCap = 'round';
 
-    // Outer neon glow pass
+    // Wide electric-blue neon halo pass
     this._buildSmoothPath(ctx);
     ctx.strokeStyle = isInvalid ? COLORS.invalidStroke : COLORS.strokeOuter;
-    ctx.lineWidth = 10;
+    ctx.lineWidth = 11;
     ctx.shadowColor = isInvalid ? COLORS.invalidGlow : COLORS.strokeGlow;
-    ctx.shadowBlur = 18;
+    ctx.shadowBlur = 24;
     ctx.stroke();
 
-    // Bright inner core pass
+    // Cyan-white core pass
+    this._buildSmoothPath(ctx);
+    ctx.shadowBlur = 8;
+    ctx.shadowColor = isInvalid ? COLORS.invalidGlow : COLORS.strokeCore;
+    ctx.strokeStyle = isInvalid ? '#FFD6DE' : COLORS.strokeCore;
+    ctx.lineWidth = 5;
+    ctx.stroke();
+
+    // Hot white center filament
     this._buildSmoothPath(ctx);
     ctx.shadowBlur = 0;
-    ctx.strokeStyle = isInvalid ? '#ffd6de' : COLORS.strokeCore;
-    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = isInvalid ? '#FFF0F3' : COLORS.strokeHot;
+    ctx.lineWidth = 2.2;
     ctx.stroke();
 
     ctx.restore();

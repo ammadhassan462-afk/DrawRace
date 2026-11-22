@@ -1,4 +1,4 @@
-# AGENTS.md — Draw Racer
+# AGENTS.md — Track Racer
 
 ## Stack & Versions
 - **Build tool:** Vite 8.x (Vanilla JS template, ES Modules)
@@ -9,10 +9,12 @@
 ## Project Architecture
 - `index.html` — Fullscreen canvas container + minimal HUD overlays.
 - `style.css` — `100vw/100vh`, `touch-action: none`, safe-area padding.
-- `src/main.js` — Top-level state machine (`DRAW` -> `COUNTDOWN` -> `RACE` -> `FINISH`).
+- `src/main.js` — Top-level state machine (`MENU` -> `DRAW` -> `COUNTDOWN` -> `RACE` -> `FINISH`).
+- `src/menu.js` — Title menu (logo, Play, Settings sound toggle, Help overlay).
 - `src/drawPad.js` — 2D pointer capture, point-distance filtering, closed-loop validation.
 - `src/trackBuilder.js` — `THREE.CatmullRomCurve3` -> custom flat ribbon `BufferGeometry`.
-- `src/raceScene.js` — Three.js renderer, lighting, first-person camera, player movement, steering.
+- `src/cameraRig.js` — Tunable chase-cam (default) & hood-cam toggle (`C` key / HUD button), smoothed follow, FOV boost, roll, `trackracer:camera` persistence.
+- `src/raceScene.js` — Three.js renderer, lighting, player car, spline movement, steering.
 - `src/bots.js` — AI bot pool, spline progression, lateral weaving, collision checks.
 - `src/audio.js` — Web Audio API procedural engine hum, countdown beeps, boost/finish SFX.
 

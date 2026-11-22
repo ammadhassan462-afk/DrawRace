@@ -1,6 +1,6 @@
 # Changelog
 
-All notable changes to Draw Racer are documented here.
+All notable changes to Track Racer are documented here.
 Format based on [Keep a Changelog](https://keepachangelog.com/); versioning follows [SemVer](https://semver.org/).
 
 ## [Unreleased]
@@ -9,6 +9,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/); versioning foll
 - **Phase 0 (Workspace Setup):** Reorganized workspace root with `docs/`, `public/assets/` (kebab-case subfolders), asset inventory in `docs/ASSETS.md`, Vite 8.x + Three.js (`^0.187.0`) scaffold, `vite.config.js` (`base: './'`), `.gitignore`, `src/` module stubs, and Git initialization.
 - **Phase 1 (2D Draw Pad):** Fullscreen `100vw/100vh` blueprint-grid `<canvas>` with `touch-action: none` and safe-area padding (`index.html`, `style.css`); pointer-event drawing (`src/drawPad.js`) with `18px` point filtering, DPR capped at `1.5`, smooth glowing neon stroke, auto-close on `pointerup`, closed-loop validation (`>= 12` filtered points), `[Clear]` and `[Race!]` controls, and `DRAW`-state placeholder logging of normalized 300×300 XZ points (`src/main.js`).
 
+### Changed
+- **Renamed project to Track Racer** (`track-racer`, tagline *"Draw • Race • Win!"*, `trackracer:` localStorage prefix, Capacitor ID `com.yourname.trackracer`).
+- **Design pivot to UI mockups:** Updated all planning docs for `MENU → DRAW → COUNTDOWN → RACE → FINISH`, third-person chase camera default with first-person hood toggle (`src/cameraRig.js`), visible player car, bottom-left steering arrow indicators, vertical `3-2-1-GO!` countdown, Finish screen trophy/ribbon variants + top-3 2D confetti, bright cartoon low-poly daytime art direction (`docs/ART_BIBLE.md`), and removed `cockpit_hood.glb` from `docs/ASSETS.md`.
+- **Verified Capacitor 8 requirements (`docs/REQUIREMENTS.md`):** Updated to Node.js 22+ LTS, JDK 21, Android Studio Otter (2025.2.1)+, AGP 8.13.0, Gradle 8.14.3, `minSdk 24`, `compileSdk`/`targetSdk 36`.
+- **Phase 1 restyle:** Restyled draw pad to match mockup (`#082858` navy blueprint grid, checkered corner decorations, electric-blue neon stroke, dark slate-gray Clear button with trash icon, glossy blue Race! button with crossed checkered-flag icon).
+
 ### Planned
-- Phase 2: 3D track builder and first-person driving.
+- Phase 2: 3D track builder, player car, chase/hood camera rig, and driving.
 - See [PHASES.md](PHASES.md) for the full roadmap.

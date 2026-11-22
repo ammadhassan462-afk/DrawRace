@@ -1,4 +1,4 @@
-# AUDIO — Sound Design & Implementation
+# AUDIO — Track Racer Sound Design & Implementation
 
 ## 1. Approach
 Procedural-first via the **Web Audio API** to keep the bundle small. Authored `.ogg` / `.mp3` files are optional replacements in Phase 4.
