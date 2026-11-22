@@ -11,8 +11,7 @@ const STATE = {
   FINISH: 'FINISH',
 };
 
-const SPEEDO_ARC_LEN = 235.6;
-const MAX_DISPLAY_KMH = Math.round(CONFIG.maxSpeed * CONFIG.speedToKmh);
+const SPEEDO_ARC_LEN = 273.3;
 const PLACE_LABELS = ['1st PLACE!', '2nd PLACE!', '3rd PLACE!', '4th PLACE', '5th PLACE'];
 
 let currentState = STATE.MENU;
@@ -35,10 +34,15 @@ const btnCameraToggle = document.getElementById('btn-camera-toggle');
 const cameraModeLabel = document.getElementById('camera-mode-label');
 const hudLapNum = document.getElementById('hud-lap-num');
 const hudPosNum = document.getElementById('hud-pos-num');
-const steerIndLeft = document.getElementById('steer-ind-left');
-const steerIndRight = document.getElementById('steer-ind-right');
+const wrongWayBanner = document.getElementById('wrong-way-banner');
+const btnSteerLeft = document.getElementById('btn-steer-left');
+const btnSteerRight = document.getElementById('btn-steer-right');
+const btnPedalBrake = document.getElementById('btn-pedal-brake');
+const btnPedalGas = document.getElementById('btn-pedal-gas');
 const speedoValue = document.getElementById('speedo-value');
+const speedoRev = document.getElementById('speedo-rev');
 const speedoFill = document.getElementById('speedo-fill');
+const speedoNeedle = document.getElementById('speedo-needle');
 
 const countdownOverlay = document.getElementById('countdown-overlay');
 const cdNodes = {
@@ -237,10 +241,15 @@ function teardownRace() {
     raceScene.dispose();
     raceScene = null;
   }
-  steerIndLeft.classList.remove('is-active');
-  steerIndRight.classList.remove('is-active');
+  btnSteerLeft.classList.remove('is-active');
+  btnSteerRight.classList.remove('is-active');
+  btnPedalBrake.classList.remove('is-active');
+  btnPedalGas.classList.remove('is-active');
+  wrongWayBanner.hidden = true;
   speedoValue.textContent = '0';
+  speedoRev.hidden = true;
   speedoFill.style.strokeDashoffset = String(SPEEDO_ARC_LEN);
+  speedoNeedle.style.transform = 'rotate(-135deg)';
 }
 
 function setState(nextState, payload) {
@@ -280,47 +289,62 @@ function setState(nextState, payload) {
 
     if (payload && payload.points) {
       if (raceScene) raceScene.dispose();
-      raceScene = new RaceScene(raceCanvas, minimapCanvas, payload.points, {
-        onPhaseChange(phase) {
-          if (phase === 'COUNTDOWN') {
-            currentState = STATE.COUNTDOWN;
-            raceScreen.classList.add('is-countdown');
-            raceScreen.classList.remove('is-finish');
-            finishOverlay.hidden = true;
-          } else if (phase === 'RACE') {
-            currentState = STATE.RACE;
-            raceScreen.classList.remove('is-countdown', 'is-finish');
-          } else if (phase === 'FINISH') {
-            currentState = STATE.FINISH;
-            raceScreen.classList.remove('is-countdown');
-            raceScreen.classList.add('is-finish');
-          }
+      raceScene = new RaceScene(
+        raceCanvas,
+        minimapCanvas,
+        { btnSteerLeft, btnSteerRight, btnPedalBrake, btnPedalGas },
+        payload.points,
+        {
+          onPhaseChange(phase) {
+            if (phase === 'COUNTDOWN') {
+              currentState = STATE.COUNTDOWN;
+              raceScreen.classList.add('is-countdown');
+              raceScreen.classList.remove('is-finish');
+              finishOverlay.hidden = true;
+            } else if (phase === 'RACE') {
+              currentState = STATE.RACE;
+              raceScreen.classList.remove('is-countdown', 'is-finish');
+            } else if (phase === 'FINISH') {
+              currentState = STATE.FINISH;
+              raceScreen.classList.remove('is-countdown');
+              raceScreen.classList.add('is-finish');
+            }
+          },
+          onCountdownStep(step) {
+            updateCountdownUI(step);
+          },
+          onSpeedChange(kmh, isReversing) {
+            speedoValue.textContent = String(kmh);
+            speedoRev.hidden = !isReversing;
+          },
+          onSpeedNeedle(ratio) {
+            const clamped = Math.min(1, Math.max(0, ratio));
+            speedoFill.style.strokeDashoffset = String((SPEEDO_ARC_LEN * (1 - clamped)).toFixed(1));
+            speedoNeedle.style.transform = `rotate(${(-135 + clamped * 270).toFixed(1)}deg)`;
+          },
+          onLapChange(lap) {
+            hudLapNum.textContent = String(lap);
+          },
+          onRankChange(rank) {
+            hudPosNum.textContent = String(rank);
+          },
+          onControlsVisual(left, right, accel, brake) {
+            btnSteerLeft.classList.toggle('is-active', left);
+            btnSteerRight.classList.toggle('is-active', right);
+            btnPedalGas.classList.toggle('is-active', accel);
+            btnPedalBrake.classList.toggle('is-active', brake);
+          },
+          onWrongWayChange(isWrongWay) {
+            wrongWayBanner.hidden = !isWrongWay;
+          },
+          onCameraModeChange(mode) {
+            cameraModeLabel.textContent = mode === 'hood' ? 'HOOD' : 'CHASE';
+          },
+          onFinish(result) {
+            showFinishUI(result);
+          },
         },
-        onCountdownStep(step) {
-          updateCountdownUI(step);
-        },
-        onSpeedChange(kmh) {
-          speedoValue.textContent = String(kmh);
-          const ratio = Math.min(1, kmh / MAX_DISPLAY_KMH);
-          speedoFill.style.strokeDashoffset = String((SPEEDO_ARC_LEN * (1 - ratio)).toFixed(1));
-        },
-        onLapChange(lap) {
-          hudLapNum.textContent = String(lap);
-        },
-        onRankChange(rank) {
-          hudPosNum.textContent = String(rank);
-        },
-        onSteerChange(dir) {
-          steerIndLeft.classList.toggle('is-active', dir < 0);
-          steerIndRight.classList.toggle('is-active', dir > 0);
-        },
-        onCameraModeChange(mode) {
-          cameraModeLabel.textContent = mode === 'hood' ? 'HOOD' : 'CHASE';
-        },
-        onFinish(result) {
-          showFinishUI(result);
-        },
-      });
+      );
     } else if (raceScene) {
       // Race Again on same track (rebuilds racer state only, no track rebuild)
       raceScene.restartRace();

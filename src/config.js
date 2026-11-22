@@ -1,90 +1,108 @@
 /**
- * Central tunable gameplay, track, bot, collision, camera, and UI constants for Track Racer.
+ * Central tunable gameplay, track, physics, bot, collision, camera, and UI constants for Track Racer.
  * All values live in one object so playtest tuning stays in a single place.
  */
 export const CONFIG = {
-  // Track geometry & scale
-  trackWorldSize: 300,      // Normalized track bounding span in world XZ units (~300x300)
-  trackSamples: 280,        // Number of evenly spaced spline samples around the closed loop
-  roadHalfWidth: 6.5,       // Half-width of asphalt ribbon (13 units total road width)
-  curbWidth: 1.15,          // Width of each red/white edge curb strip
-  startLineLength: 4.5,     // Length of the checkered start/finish strip at t = 0
-  groundSize: 1400,         // Side length of the sunlit grass ground plane
-  maxOffRoadOffset: 16,     // Hard lateral clamp from centerline so player stays in bounds
+  // Track geometry & scale (wider road + larger world to prevent inner-edge folds)
+  trackWorldSize: 420,        // Normalized track bounding span in world XZ units (~420x420)
+  trackSamples: 320,          // Evenly spaced spline samples around the closed loop
+  trackSmoothPasses: 1,       // Light closed-loop smoothing pass on normalized points
+  roadHalfWidth: 11.0,        // ~1.7x original 6.5 (22 units total asphalt width)
+  curbWidth: 1.7,             // Scaled proportionally with wider road
+  minSectionClearanceMargin: 4.0, // Extra margin beyond 2*(roadHalfWidth+curbWidth) for non-adjacent sections
+  startLineLength: 5.5,       // Length of the checkered start/finish strip at t = 0
+  groundSize: 2200,           // >5x track size so fog hides the edge cleanly
+  worldSoftBoundary: 990,     // Soft boundary at far edge of ground (almost never reached)
 
   // Race rules & starting grid
-  totalLaps: 3,             // Laps to complete a race (progress >= 3)
-  countdownDuration: 3.0,   // Seconds before GO! (3 -> 2 -> 1 -> GO!)
-  goBannerDuration: 0.75,   // Seconds to keep "GO!" visible after launch
+  totalLaps: 3,               // Laps to complete a race (progress >= 3)
+  countdownDuration: 3.0,     // Seconds before GO! (3 -> 2 -> 1 -> GO!)
+  goBannerDuration: 0.75,     // Seconds to keep "GO!" visible after launch
   grid: {
-    startBackOffset: 8.5,   // Front-row distance behind t = 0 (world units)
-    rowSpacing: 7.2,        // Longitudinal spacing between staggered grid rows
-    laneOffset: 2.5,        // Left/right lateral offset for 2-wide grid slots
+    startBackOffset: 9.0,     // Front-row distance behind t = 0 (world units)
+    rowSpacing: 7.5,          // Longitudinal spacing between staggered grid rows
+    laneOffsetFraction: 0.44, // Fraction of roadHalfWidth for 2-wide grid columns
   },
 
-  // Driving physics & feel
-  maxSpeed: 58,             // Top on-road speed in world units/sec (~180 KM/H arcade display)
-  speedToKmh: 3.1,          // Display multiplier from world units/sec to KM/H
-  acceleration: 24,         // Auto-acceleration rate (world units/sec^2)
-  offRoadDecel: 36,         // Deceleration rate when coasting down onto off-road cap
-  offRoadSpeedFactor: 0.6,  // Max speed multiplier when |lateralOffset| > roadHalfWidth
-  steerRate: 13.5,          // Lateral steering speed (world units/sec)
-  steerSmoothing: 12,       // Exponential smoothing factor for steering input
-  carMaxYaw: 0.22,          // Max visual yaw angle (radians) of car mesh into steering
+  // Free-roam player arcade physics (world XZ, manual throttle/brake/reverse/steering)
+  maxSpeed: 44,               // Tuned for 20.5-24.5s clean lap on standard 420x420 ovals (target 20-25s)
+  speedToKmh: 4.1,            // Display multiplier from world units/sec to KM/H (~180 KM/H top)
+  player: {
+    maxReverseSpeed: 11,      // 25% of top speed
+    reverseThreshold: 1.2,    // Speed below which brake transitions into reverse
+    accelRate: 26,            // Base forward acceleration (tapers smoothly near top speed)
+    accelTaper: 0.55,         // Taper factor near top speed (0..1)
+    brakeDecel: 48,           // Braking deceleration rate
+    reverseAccel: 18,         // Reverse acceleration rate
+    coastDrag: 9.5,           // Natural coasting drag when no pedal is held
+    offRoadSpeedFactor: 0.45, // ~45% top speed on grass (never stops the car)
+    offRoadDecel: 26,         // Smooth speed bleed when driving onto grass above off-road cap
+    gripOnRoad: 11.0,         // Lateral velocity damping on asphalt (crisp)
+    gripOffRoad: 4.2,         // Lateral velocity damping on grass (slight slide)
+    yawRateMinSpeed: 0.5,     // Below this speed, yaw rate ramps to 0 (no spinning in place)
+    yawRatePeakSpeed: 14,     // Speed at which steering reaches full yaw authority
+    yawRateMax: 2.25,         // Peak yaw rate (rad/s)
+    yawRateTopSpeedFactor: 0.68, // Eases steering down slightly near top speed
+    yawRateOffRoadFactor: 0.72,  // Reduced steering authority on grass
+    steerSmoothing: 14,       // Steering input smoothing factor
+    maxProgressStepFraction: 0.08, // Reject single-frame t jumps larger than 8% of track
+    wrongWayDotThreshold: -0.45,   // Heading dot tangent threshold for wrong-way detection
+  },
 
-  // AI bots (4 opponents, none blue)
+  // AI bots (4 opponents, none blue; spline-locked with fractional lane offsets)
   bots: {
     count: 4,
     colors: [0xe53935, 0xf8b808, 0x43a047, 0xf2f5fa], // Red, Yellow, Green, White
-    speedFactorMin: 0.80,   // Min fraction of player maxSpeed
-    speedFactorMax: 0.97,   // Max fraction of player maxSpeed
-    acceleration: 22,       // Bot acceleration rate (world units/sec^2)
-    weaveFreqMin: 0.55,     // Sinusoidal lateral weave frequency min (rad/sec)
-    weaveFreqMax: 1.05,     // Sinusoidal lateral weave frequency max (rad/sec)
-    weaveAmpMin: 0.75,      // Lateral weave amplitude min (world units)
-    weaveAmpMax: 1.75,      // Lateral weave amplitude max (world units)
-    laneLerp: 3.5,          // Lateral steering smoothing for bots
-    avoidLongitudinalDist: 7.0, // Longitudinal proximity trigger for bot avoidance
-    avoidLateralDist: 2.6,      // Lateral overlap trigger for bot avoidance
-    avoidNudgeRate: 6.5,        // Lateral avoidance nudge speed
+    laneFractions: [-0.56, 0.56, -0.22, 0.22],        // Base lanes as fractions of roadHalfWidth
+    maxSafeLaneFraction: 0.80,                        // Keep bots inside asphalt edges
+    speedFactorMin: 0.82,     // Min fraction of player maxSpeed
+    speedFactorMax: 0.96,     // Max fraction of player maxSpeed
+    acceleration: 20,         // Bot acceleration rate (world units/sec^2)
+    weaveFreqMin: 0.50,       // Sinusoidal lateral weave frequency min (rad/sec)
+    weaveFreqMax: 0.95,       // Sinusoidal lateral weave frequency max (rad/sec)
+    weaveAmpMinFraction: 0.07, // Lateral weave amplitude min (fraction of roadHalfWidth)
+    weaveAmpMaxFraction: 0.16, // Lateral weave amplitude max (fraction of roadHalfWidth)
+    laneLerp: 3.5,            // Lateral steering smoothing for bots
+    avoidLongitudinalDist: 7.5, // Longitudinal proximity trigger for bot avoidance
+    avoidLateralDist: 2.8,      // Lateral overlap trigger for bot avoidance
+    avoidNudgeRate: 7.0,        // Lateral avoidance nudge speed
     avoidSlowFactor: 0.90,      // Slight slowdown while avoiding another car
   },
 
-  // Player vs Bot contact
+  // Player vs Bot world-space proximity contact
   collision: {
-    longitudinalDist: 4.3,  // World-unit longitudinal contact threshold
-    lateralDist: 2.15,      // World-unit lateral contact threshold
+    radius: 2.45,             // World-space center-to-center contact radius (~car width/length blend)
     speedPenaltyFactor: 0.92, // 8% speed reduction on contact
-    lateralNudge: 1.15,     // Lateral push away from bumped bot
-    shakeAmp: 0.26,         // Short impact camera shake amplitude
-    shakeDuration: 0.28,    // Impact camera shake duration (seconds)
-    cooldown: 0.45,         // Seconds before another bump can trigger
+    pushImpulse: 1.4,         // Lateral/radial world-space separation nudge
+    shakeAmp: 0.26,           // Short impact camera shake amplitude
+    shakeDuration: 0.28,      // Impact camera shake duration (seconds)
+    cooldown: 0.45,           // Seconds before another bump can trigger
   },
 
-  // Camera rig (offsets in car-local space; car faces -Z, so +Z is behind the car)
+  // Camera rig (follows CAR position & heading; offsets in car-local space where car faces -Z)
   camera: {
     chase: {
-      offset: { x: 0, y: 2.5, z: 6 }, // Behind and above the car
-      lookAhead: 14,                  // Distance ahead along spline to aim at
-      posLerp: 8.5,                   // Smooth chase follow rate
-      lookLerp: 12,                   // Smooth look-target follow rate
-      maxRoll: 0.04,                  // Subtle turn roll in chase mode (radians)
+      offset: { x: 0, y: 2.7, z: 6.4 }, // Behind and above the car
+      lookAhead: 12,                    // Distance ahead along car heading to aim at
+      posLerp: 9.0,                     // Smooth chase follow rate
+      lookLerp: 13.0,                   // Smooth look-target follow rate
+      maxRoll: 0.045,                   // Subtle roll from yaw rate in chase mode (radians)
     },
     hood: {
-      offset: { x: 0, y: 1.1, z: -0.5 }, // Mounted at the hood looking forward
-      lookAhead: 22,                     // Distance ahead along spline to aim at
-      posLerp: 30,                       // Tight follow in hood mode
-      lookLerp: 24,                      // Tight look-target in hood mode
-      maxRoll: 0.075,                    // Stronger turn roll in hood mode (radians)
+      offset: { x: 0, y: 1.15, z: -0.5 }, // Mounted at the hood looking forward
+      lookAhead: 20,                      // Distance ahead along car heading
+      posLerp: 32,                        // Tight follow in hood mode
+      lookLerp: 26,                       // Tight look-target in hood mode
+      maxRoll: 0.08,                      // Stronger roll from yaw rate in hood mode (radians)
     },
     baseFov: 62,             // Base perspective FOV at rest (degrees)
     maxFovBoost: 14,         // Additional FOV at top speed (degrees)
     fovLerp: 6,              // Smooth FOV transition rate
-    rollLerp: 8,             // Smooth roll transition rate
-    offRoadRumbleAmp: 0.07,  // Subtle vertical/lateral rumble amplitude when off-road
+    rollLerp: 9,             // Smooth roll transition rate
+    offRoadRumbleAmp: 0.08,  // Subtle vertical/lateral rumble amplitude on grass
     offRoadRumbleFreq: 42,   // Rumble oscillation frequency (rad/sec)
-    finishOrbitRadius: 9.5,  // Gentle orbit distance around player car on FINISH
-    finishOrbitHeight: 3.4,  // Orbit camera height on FINISH
+    finishOrbitRadius: 10.0, // Gentle orbit distance around player car on FINISH
+    finishOrbitHeight: 3.6,  // Orbit camera height on FINISH
     finishOrbitSpeed: 0.45,  // Orbit angular speed (rad/sec)
   },
 
@@ -99,8 +117,8 @@ export const CONFIG = {
   maxDpr: 1.5,
   world: {
     skyColor: 0x48a8f8,
-    fogNear: 120,
-    fogFar: 420,
+    fogNear: 180,
+    fogFar: 620,
     asphalt: '#686878',
     curbRed: '#E53935',
     grassLit: '#6CC03C',

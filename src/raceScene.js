@@ -4,12 +4,14 @@ import { buildTrack } from './trackBuilder.js';
 import { buildCarMesh } from './carMesh.js';
 import { BotPool } from './bots.js';
 import { CameraRig } from './cameraRig.js';
+import { createPlayerState, stepPlayerPhysics } from './playerPhysics.js';
 
-// Module-scope pre-allocated vectors — zero allocations inside requestAnimationFrame
-const _carPos = new THREE.Vector3();
-const _carTan = new THREE.Vector3();
-const _carLat = new THREE.Vector3();
+// Module-scope pre-allocated scratch objects — zero allocations inside requestAnimationFrame
+const _spawnPos = new THREE.Vector3();
+const _spawnTan = new THREE.Vector3();
 const _mapPos = new THREE.Vector3();
+const _projScratch = { t: 0, lateralDist: 0, tanX: 0, tanZ: -1 };
+const _frameInput = { accel: false, brake: false, steer: 0 };
 
 function wrapT(progress) {
   const m = progress % 1;
@@ -42,22 +44,26 @@ export class RaceScene {
   /**
    * @param {HTMLCanvasElement} canvas
    * @param {HTMLCanvasElement} minimapCanvas
+   * @param {{ btnSteerLeft: HTMLElement, btnSteerRight: HTMLElement, btnPedalBrake: HTMLElement, btnPedalGas: HTMLElement }} controlButtons
    * @param {Array<{ x: number, y?: number, z?: number }>} trackPoints
    * @param {{
    *   onPhaseChange?: (phase: 'COUNTDOWN' | 'RACE' | 'FINISH') => void,
    *   onCountdownStep?: (step: 3 | 2 | 1 | 'GO' | null) => void,
-   *   onSpeedChange?: (kmh: number) => void,
+   *   onSpeedChange?: (kmh: number, isReversing: boolean) => void,
+   *   onSpeedNeedle?: (ratio: number) => void,
    *   onLapChange?: (lap: number, totalLaps: number) => void,
    *   onRankChange?: (rank: number, totalRacers: number) => void,
-   *   onSteerChange?: (dir: -1 | 0 | 1) => void,
+   *   onControlsVisual?: (left: boolean, right: boolean, accel: boolean, brake: boolean) => void,
+   *   onWrongWayChange?: (isWrongWay: boolean) => void,
    *   onCameraModeChange?: (mode: 'chase' | 'hood') => void,
    *   onFinish?: (result: { rank: number, totalRacers: number, totalTime: number }) => void,
    * }} [callbacks]
    */
-  constructor(canvas, minimapCanvas, trackPoints, callbacks = {}) {
+  constructor(canvas, minimapCanvas, controlButtons, trackPoints, callbacks = {}) {
     this.canvas = canvas;
     this.minimapCanvas = minimapCanvas;
     this.minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+    this.controlButtons = controlButtons;
     this.callbacks = callbacks;
 
     this._disposed = false;
@@ -65,18 +71,23 @@ export class RaceScene {
     this._rafId = null;
     this._lastTime = 0;
 
-    // Throttled HUD caches (update DOM only when integer/step changes)
+    // Throttled HUD caches (update DOM only when integer/boolean changes)
     this._lastDisplayedKmh = -1;
+    this._lastReversing = false;
     this._lastDisplayedLap = -1;
     this._lastDisplayedRank = -1;
     this._lastCountdownStep = null;
-    this._lastSteerDir = 0;
+    this._lastWrongWay = false;
+    this._lastVisLeft = false;
+    this._lastVisRight = false;
+    this._lastVisAccel = false;
+    this._lastVisBrake = false;
+    this._smoothedNeedleRatio = 0;
 
-    // Input state
-    this._keyLeft = false;
-    this._keyRight = false;
-    this._pointerSteer = 0;
-    this._activePointerId = null;
+    // Unified shared input state: keyboard + per-button multi-touch pointerIds (OR combined)
+    this._keys = { left: false, right: false, accel: false, brake: false };
+    this._touch = { left: null, right: null, accel: null, brake: null };
+    this._buttonCleanups = [];
 
     // Race lifecycle state
     this.phase = 'COUNTDOWN';
@@ -85,15 +96,8 @@ export class RaceScene {
     this._raceElapsed = 0;
     this._collisionCooldown = 0;
 
-    // Player driving state (monotonic progress = laps + t; negative behind start line)
-    this.player = {
-      progress: 0,
-      t: 0,
-      lateralOffset: 0,
-      speed: 0,
-      steerValue: 0,
-      isOffRoad: false,
-    };
+    // Free-roam player state
+    this.player = createPlayerState();
 
     // 1. Renderer (DPR capped at 1.5, shadows disabled)
     this.renderer = new THREE.WebGLRenderer({
@@ -116,7 +120,7 @@ export class RaceScene {
 
     const hemiLight = new THREE.HemisphereLight(0xaad8ff, 0x4a9428, 1.15);
     const dirLight = new THREE.DirectionalLight(0xfff9ea, 1.35);
-    dirLight.position.set(80, 140, 60);
+    dirLight.position.set(110, 180, 80);
     dirLight.castShadow = false;
     this.scene.add(hemiLight, dirLight);
 
@@ -125,7 +129,7 @@ export class RaceScene {
       CONFIG.camera.baseFov,
       window.innerWidth / Math.max(1, window.innerHeight),
       0.2,
-      650,
+      850,
     );
     this.cameraRig = new CameraRig(this.camera, {
       onModeChange: (mode) => {
@@ -172,13 +176,12 @@ export class RaceScene {
       window.__trackRacerDebug = this;
     }
 
-    // 8. Bind listeners
+    // 8. Bind keyboard, multi-touch buttons, blur/visibility, resize, and WebGL context listeners
     this._onResize = this._handleResize.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onKeyUp = this._handleKeyUp.bind(this);
-    this._onPointerDown = this._handlePointerDown.bind(this);
-    this._onPointerMove = this._handlePointerMove.bind(this);
-    this._onPointerUp = this._handlePointerUp.bind(this);
+    this._onClearInputs = this._clearAllInputs.bind(this);
+    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
     this._onContextLost = this._handleContextLost.bind(this);
     this._onContextRestored = this._handleContextRestored.bind(this);
     this._onTick = this._tick.bind(this);
@@ -186,12 +189,15 @@ export class RaceScene {
     window.addEventListener('resize', this._onResize);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
-    this.canvas.addEventListener('pointerdown', this._onPointerDown);
-    this.canvas.addEventListener('pointermove', this._onPointerMove);
-    this.canvas.addEventListener('pointerup', this._onPointerUp);
-    this.canvas.addEventListener('pointercancel', this._onPointerUp);
+    window.addEventListener('blur', this._onClearInputs);
+    document.addEventListener('visibilitychange', this._onVisibilityChange);
     this.canvas.addEventListener('webglcontextlost', this._onContextLost);
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored);
+
+    this._bindTouchButton(controlButtons.btnSteerLeft, 'left');
+    this._bindTouchButton(controlButtons.btnSteerRight, 'right');
+    this._bindTouchButton(controlButtons.btnPedalBrake, 'brake');
+    this._bindTouchButton(controlButtons.btnPedalGas, 'accel');
 
     // Initialize starting grid and enter COUNTDOWN
     this.restartRace();
@@ -200,30 +206,112 @@ export class RaceScene {
     this._rafId = requestAnimationFrame(this._onTick);
   }
 
+  _bindTouchButton(el, key) {
+    if (!el) return;
+
+    const onDown = (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      this._touch[key] = event.pointerId;
+      if (el.setPointerCapture) {
+        try {
+          el.setPointerCapture(event.pointerId);
+        } catch {
+          // Synthetic events may not support capture
+        }
+      }
+    };
+
+    const onRelease = (event) => {
+      if (this._touch[key] === event.pointerId) {
+        this._touch[key] = null;
+      }
+    };
+
+    const onContextMenu = (event) => {
+      event.preventDefault();
+    };
+
+    el.addEventListener('pointerdown', onDown);
+    el.addEventListener('pointerup', onRelease);
+    el.addEventListener('pointercancel', onRelease);
+    el.addEventListener('lostpointercapture', onRelease);
+    el.addEventListener('contextmenu', onContextMenu);
+
+    this._buttonCleanups.push(() => {
+      el.removeEventListener('pointerdown', onDown);
+      el.removeEventListener('pointerup', onRelease);
+      el.removeEventListener('pointercancel', onRelease);
+      el.removeEventListener('lostpointercapture', onRelease);
+      el.removeEventListener('contextmenu', onContextMenu);
+    });
+  }
+
+  _clearAllInputs() {
+    this._keys.left = false;
+    this._keys.right = false;
+    this._keys.accel = false;
+    this._keys.brake = false;
+    this._touch.left = null;
+    this._touch.right = null;
+    this._touch.accel = null;
+    this._touch.brake = null;
+    this._emitControlsVisual(false, false, false, false);
+  }
+
+  _handleVisibilityChange() {
+    if (document.hidden) {
+      this._clearAllInputs();
+    }
+  }
+
+  _emitControlsVisual(left, right, accel, brake) {
+    if (
+      left !== this._lastVisLeft ||
+      right !== this._lastVisRight ||
+      accel !== this._lastVisAccel ||
+      brake !== this._lastVisBrake
+    ) {
+      this._lastVisLeft = left;
+      this._lastVisRight = right;
+      this._lastVisAccel = accel;
+      this._lastVisBrake = brake;
+      if (this.callbacks.onControlsVisual) {
+        this.callbacks.onControlsVisual(left, right, accel, brake);
+      }
+    }
+  }
+
   /**
    * Reset player + bots onto the staggered starting grid on the same track and start COUNTDOWN.
    * Used both on initial race start and on "Race Again" (no track rebuild).
    */
   restartRace() {
     const { startBackOffset, rowSpacing } = CONFIG.grid;
-    // Player starts in row 2 center behind the 4 bots so all opponents & start arch are visible
     const playerDistBack = startBackOffset + 2 * rowSpacing + rowSpacing * 0.25;
+    const startProgress = -(playerDistBack / this.track.length);
+    const startT = wrapT(startProgress);
 
-    this.player.progress = -(playerDistBack / this.track.length);
-    this.player.t = wrapT(this.player.progress);
-    this.player.lateralOffset = 0;
+    this.track.getPointAt(startT, _spawnPos);
+    this.track.getTangentAt(startT, _spawnTan);
+
+    this.player.x = _spawnPos.x;
+    this.player.z = _spawnPos.z;
+    this.player.vx = 0;
+    this.player.vz = 0;
+    this.player.yaw = Math.atan2(-_spawnTan.x, -_spawnTan.z);
     this.player.speed = 0;
+    this.player.yawRate = 0;
     this.player.steerValue = 0;
+    this.player.t = startT;
+    this.player.lateralDist = 0;
+    this.player.offRoadFactor = 0;
     this.player.isOffRoad = false;
+    this.player.isReversing = false;
+    this.player.isWrongWay = false;
+    this.player.progress = startProgress;
 
-    this._keyLeft = false;
-    this._keyRight = false;
-    this._pointerSteer = 0;
-    this._activePointerId = null;
-    if (this._lastSteerDir !== 0) {
-      this._lastSteerDir = 0;
-      if (this.callbacks.onSteerChange) this.callbacks.onSteerChange(0);
-    }
+    this._clearAllInputs();
 
     this.botPool.reset(this.track, Date.now());
     this.cameraRig.reset();
@@ -236,13 +324,16 @@ export class RaceScene {
     this._goBannerTimer = 0;
     this._raceElapsed = 0;
     this._collisionCooldown = 0;
+    this._smoothedNeedleRatio = 0;
 
     this._syncPlayerCarTransform();
-    this.cameraRig.update(0, this.player, this.track, 'chase');
+    this.cameraRig.update(0, this.player, 'chase');
 
     // Sync initial HUD readouts
     this._lastDisplayedKmh = 0;
-    if (this.callbacks.onSpeedChange) this.callbacks.onSpeedChange(0);
+    this._lastReversing = false;
+    if (this.callbacks.onSpeedChange) this.callbacks.onSpeedChange(0, false);
+    if (this.callbacks.onSpeedNeedle) this.callbacks.onSpeedNeedle(0);
 
     this._lastDisplayedLap = 1;
     if (this.callbacks.onLapChange) this.callbacks.onLapChange(1, CONFIG.totalLaps);
@@ -250,6 +341,11 @@ export class RaceScene {
     this._lastDisplayedRank = this._computePlayerRank();
     if (this.callbacks.onRankChange) {
       this.callbacks.onRankChange(this._lastDisplayedRank, this._rankEntries.length);
+    }
+
+    if (this._lastWrongWay) {
+      this._lastWrongWay = false;
+      if (this.callbacks.onWrongWayChange) this.callbacks.onWrongWayChange(false);
     }
 
     if (this.callbacks.onCameraModeChange) {
@@ -302,7 +398,6 @@ export class RaceScene {
     const octx = off.getContext('2d');
     octx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Compute track XZ bounds once
     const pts = this.track.spacedPoints;
     let minX = Infinity;
     let maxX = -Infinity;
@@ -327,7 +422,6 @@ export class RaceScene {
     this._mapOffsetX = w * 0.5 - cx * scale;
     this._mapOffsetY = h * 0.5 - cz * scale;
 
-    // Pre-render track loop outline ONCE
     octx.clearRect(0, 0, w, h);
     octx.beginPath();
     for (let i = 0; i < pts.length; i += 1) {
@@ -338,14 +432,12 @@ export class RaceScene {
     }
     octx.closePath();
 
-    // Dark road backing + crisp white outline (matches flow-4-screens.png Panel 3)
     octx.lineJoin = 'round';
     octx.lineCap = 'round';
     octx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
     octx.lineWidth = 4.5;
     octx.stroke();
 
-    // Small start-line tick at t = 0
     const sx = pts[0].x * scale + this._mapOffsetX;
     const sy = pts[0].z * scale + this._mapOffsetY;
     octx.fillStyle = '#F8C808';
@@ -386,10 +478,9 @@ export class RaceScene {
       ctx.stroke();
     }
 
-    // Draw player dot larger in bright arcade blue with crisp white ring
-    this.track.getPointAt(this.player.t, _mapPos);
-    const px = _mapPos.x * scale + ox;
-    const py = _mapPos.z * scale + oy;
+    // Draw player dot at REAL world (x, z) clamped to minimap bounds so off-road excursions show
+    const px = Math.max(5, Math.min(w - 5, this.player.x * scale + ox));
+    const py = Math.max(5, Math.min(h - 5, this.player.z * scale + oy));
     ctx.beginPath();
     ctx.arc(px, py, 5.2, 0, Math.PI * 2);
     ctx.fillStyle = '#0888F8';
@@ -423,36 +514,38 @@ export class RaceScene {
     return 1;
   }
 
+  /**
+   * World-space proximity check between the free-roam player car and spline-locked bots.
+   */
   _checkPlayerBotCollisions(dt) {
     if (this._collisionCooldown > 0) {
       this._collisionCooldown -= dt;
       return;
     }
 
-    const {
-      longitudinalDist,
-      lateralDist,
-      speedPenaltyFactor,
-      lateralNudge,
-      shakeAmp,
-      shakeDuration,
-      cooldown,
-    } = CONFIG.collision;
-
+    const { radius, speedPenaltyFactor, pushImpulse, shakeAmp, shakeDuration, cooldown } =
+      CONFIG.collision;
+    const radSq = radius * radius;
     const bots = this.botPool.bots;
+
     for (let i = 0; i < bots.length; i += 1) {
       const bot = bots[i];
-      const deltaT = ((bot.t - this.player.t + 1.5) % 1) - 0.5;
-      const longDist = Math.abs(deltaT * this.track.length);
-      const latDiff = this.player.lateralOffset - bot.lateralOffset;
+      const dx = this.player.x - bot.x;
+      const dz = this.player.z - bot.z;
+      const dSq = dx * dx + dz * dz;
 
-      if (longDist < longitudinalDist && Math.abs(latDiff) < lateralDist) {
+      if (dSq < radSq) {
+        const dist = Math.sqrt(dSq) || 0.001;
+        const nx = dx / dist;
+        const nz = dz / dist;
+
+        // Slight 8% speed reduction + world-space radial nudge away from bot
         this.player.speed *= speedPenaltyFactor;
-        const pushDir = latDiff >= 0 ? 1 : -1;
-        this.player.lateralOffset = Math.max(
-          -CONFIG.maxOffRoadOffset,
-          Math.min(CONFIG.maxOffRoadOffset, this.player.lateralOffset + pushDir * lateralNudge),
-        );
+        this.player.vx = this.player.vx * speedPenaltyFactor + nx * pushImpulse * 4;
+        this.player.vz = this.player.vz * speedPenaltyFactor + nz * pushImpulse * 4;
+        this.player.x += nx * (radius - dist + 0.25);
+        this.player.z += nz * (radius - dist + 0.25);
+
         this.cameraRig.triggerShake(shakeAmp, shakeDuration);
         this._collisionCooldown = cooldown;
         break;
@@ -471,9 +564,13 @@ export class RaceScene {
 
   _handleKeyDown(event) {
     if (event.code === 'KeyA' || event.code === 'ArrowLeft') {
-      this._keyLeft = true;
+      this._keys.left = true;
     } else if (event.code === 'KeyD' || event.code === 'ArrowRight') {
-      this._keyRight = true;
+      this._keys.right = true;
+    } else if (event.code === 'KeyW' || event.code === 'ArrowUp') {
+      this._keys.accel = true;
+    } else if (event.code === 'KeyS' || event.code === 'ArrowDown') {
+      this._keys.brake = true;
     } else if (event.code === 'KeyC' && !event.repeat) {
       this.toggleCamera();
     } else if (import.meta.env.DEV && event.code === 'F3' && !event.repeat) {
@@ -487,28 +584,14 @@ export class RaceScene {
 
   _handleKeyUp(event) {
     if (event.code === 'KeyA' || event.code === 'ArrowLeft') {
-      this._keyLeft = false;
+      this._keys.left = false;
     } else if (event.code === 'KeyD' || event.code === 'ArrowRight') {
-      this._keyRight = false;
+      this._keys.right = false;
+    } else if (event.code === 'KeyW' || event.code === 'ArrowUp') {
+      this._keys.accel = false;
+    } else if (event.code === 'KeyS' || event.code === 'ArrowDown') {
+      this._keys.brake = false;
     }
-  }
-
-  _handlePointerDown(event) {
-    if (this.phase !== 'RACE') return;
-    event.preventDefault();
-    this._activePointerId = event.pointerId;
-    this._pointerSteer = event.clientX < window.innerWidth * 0.5 ? -1 : 1;
-  }
-
-  _handlePointerMove(event) {
-    if (this.phase !== 'RACE' || event.pointerId !== this._activePointerId) return;
-    this._pointerSteer = event.clientX < window.innerWidth * 0.5 ? -1 : 1;
-  }
-
-  _handlePointerUp(event) {
-    if (event.pointerId !== this._activePointerId) return;
-    this._activePointerId = null;
-    this._pointerSteer = 0;
   }
 
   _handleContextLost(event) {
@@ -527,23 +610,9 @@ export class RaceScene {
     this._rafId = requestAnimationFrame(this._onTick);
   }
 
-  _getRawSteerInput() {
-    if (this.phase !== 'RACE') return 0;
-    const keyDir = (this._keyRight ? 1 : 0) - (this._keyLeft ? 1 : 0);
-    if (keyDir !== 0) return keyDir;
-    return this._pointerSteer;
-  }
-
   _syncPlayerCarTransform() {
-    this.track.getPointAt(this.player.t, _carPos);
-    this.track.getTangentAt(this.player.t, _carTan);
-    this.track.getLateralAt(this.player.t, _carLat);
-
-    _carPos.addScaledVector(_carLat, this.player.lateralOffset);
-    this.playerCarMesh.position.copy(_carPos);
-
-    const baseYaw = Math.atan2(-_carTan.x, -_carTan.z);
-    this.playerCarMesh.rotation.set(0, baseYaw - this.player.steerValue * CONFIG.carMaxYaw, 0);
+    this.playerCarMesh.position.set(this.player.x, 0, this.player.z);
+    this.playerCarMesh.rotation.set(0, this.player.yaw, 0);
   }
 
   _tick(now) {
@@ -558,14 +627,13 @@ export class RaceScene {
       const remaining = CONFIG.countdownDuration - this._countdownTimer;
 
       if (remaining > 0) {
-        const step = Math.ceil(remaining); // 3, 2, 1
+        const step = Math.ceil(remaining);
         if (step !== this._lastCountdownStep) {
           this._lastCountdownStep = step;
           if (this.callbacks.onCountdownStep) this.callbacks.onCountdownStep(step);
         }
-        this.cameraRig.update(dt, this.player, this.track, 'chase');
+        this.cameraRig.update(dt, this.player, 'chase');
       } else {
-        // Launch! Transition to RACE
         this.phase = 'RACE';
         this._goBannerTimer = CONFIG.goBannerDuration;
         this._lastCountdownStep = 'GO';
@@ -576,7 +644,6 @@ export class RaceScene {
     } else if (this.phase === 'RACE') {
       this._raceElapsed += dt;
 
-      // Clear "GO!" banner after brief launch flash
       if (this._goBannerTimer > 0) {
         this._goBannerTimer -= dt;
         if (this._goBannerTimer <= 0 && this._lastCountdownStep !== null) {
@@ -585,52 +652,46 @@ export class RaceScene {
         }
       }
 
-      // 1. Steering input & bottom-left indicator callback
-      const rawSteer = this._getRawSteerInput();
-      if (rawSteer !== this._lastSteerDir) {
-        this._lastSteerDir = rawSteer;
-        if (this.callbacks.onSteerChange) this.callbacks.onSteerChange(rawSteer);
-      }
-      const steerAlpha = 1 - Math.exp(-CONFIG.steerSmoothing * dt);
-      this.player.steerValue += (rawSteer - this.player.steerValue) * steerAlpha;
+      // 1. Unified shared input (keyboard OR multi-touch; left+right cancel)
+      const left = this._keys.left || this._touch.left !== null;
+      const right = this._keys.right || this._touch.right !== null;
+      const accel = this._keys.accel || this._touch.accel !== null;
+      const brake = this._keys.brake || this._touch.brake !== null;
 
-      // 2. Off-road check & auto-acceleration
-      this.player.isOffRoad = Math.abs(this.player.lateralOffset) > CONFIG.roadHalfWidth;
-      const targetMaxSpeed = this.player.isOffRoad
-        ? CONFIG.maxSpeed * CONFIG.offRoadSpeedFactor
-        : CONFIG.maxSpeed;
+      _frameInput.accel = accel;
+      _frameInput.brake = brake;
+      _frameInput.steer = (right ? 1 : 0) - (left ? 1 : 0);
+      this._emitControlsVisual(left, right, accel, brake);
 
-      if (this.player.speed < targetMaxSpeed) {
-        this.player.speed = Math.min(targetMaxSpeed, this.player.speed + CONFIG.acceleration * dt);
-      } else if (this.player.speed > targetMaxSpeed) {
-        this.player.speed = Math.max(targetMaxSpeed, this.player.speed - CONFIG.offRoadDecel * dt);
-      }
+      // 2. Free-roam world-XZ player physics + windowed spline projection
+      stepPlayerPhysics(this.player, _frameInput, dt, this.track, _projScratch, false);
 
-      // 3. Advance monotonic progress, wrapped t, and lateral offset
-      this.player.progress += (this.player.speed * dt) / this.track.length;
-      this.player.t = wrapT(this.player.progress);
-      this.player.lateralOffset += this.player.steerValue * CONFIG.steerRate * dt;
-      if (this.player.lateralOffset > CONFIG.maxOffRoadOffset) {
-        this.player.lateralOffset = CONFIG.maxOffRoadOffset;
-      } else if (this.player.lateralOffset < -CONFIG.maxOffRoadOffset) {
-        this.player.lateralOffset = -CONFIG.maxOffRoadOffset;
-      }
-
-      // 4. Advance bots & check player vs bot contact
+      // 3. Advance spline-locked bots & check world-space player-bot contact
       this.botPool.update(dt, this.track, this.player, true);
       this._checkPlayerBotCollisions(dt);
 
-      // 5. Sync car mesh and camera rig
+      // 4. Sync car mesh and car-following camera rig
       this._syncPlayerCarTransform();
-      this.cameraRig.update(dt, this.player, this.track);
+      this.cameraRig.update(dt, this.player);
 
-      // 6. Throttled HUD updates (integer changes only)
-      const kmh = Math.round(this.player.speed * CONFIG.speedToKmh);
-      if (kmh !== this._lastDisplayedKmh) {
-        this._lastDisplayedKmh = kmh;
-        if (this.callbacks.onSpeedChange) this.callbacks.onSpeedChange(kmh);
+      // 5. Speedometer (smooth needle + throttled integer KM/H & R badge)
+      const absSpeed = Math.abs(this.player.speed);
+      const targetRatio = Math.min(1, absSpeed / CONFIG.maxSpeed);
+      const needleAlpha = 1 - Math.exp(-12 * dt);
+      this._smoothedNeedleRatio += (targetRatio - this._smoothedNeedleRatio) * needleAlpha;
+      if (this.callbacks.onSpeedNeedle) {
+        this.callbacks.onSpeedNeedle(this._smoothedNeedleRatio);
       }
 
+      const kmh = Math.round(absSpeed * CONFIG.speedToKmh);
+      const isRev = this.player.isReversing;
+      if (kmh !== this._lastDisplayedKmh || isRev !== this._lastReversing) {
+        this._lastDisplayedKmh = kmh;
+        this._lastReversing = isRev;
+        if (this.callbacks.onSpeedChange) this.callbacks.onSpeedChange(kmh, isRev);
+      }
+
+      // 6. Lap & rank (throttled integer updates)
       const lap = Math.max(1, Math.min(CONFIG.totalLaps, Math.floor(this.player.progress) + 1));
       if (lap !== this._lastDisplayedLap) {
         this._lastDisplayedLap = lap;
@@ -645,16 +706,24 @@ export class RaceScene {
         }
       }
 
-      // 7. Mini-map dots
+      if (this.player.isWrongWay !== this._lastWrongWay) {
+        this._lastWrongWay = this.player.isWrongWay;
+        if (this.callbacks.onWrongWayChange) {
+          this.callbacks.onWrongWayChange(this.player.isWrongWay);
+        }
+      }
+
+      // 7. Mini-map
       this._drawMinimap();
 
-      // 8. Check race completion (progress >= 3)
+      // 8. Check race completion (progress >= 3 on forward crossing)
       if (this.player.progress >= CONFIG.totalLaps) {
         this.phase = 'FINISH';
         this.playerCarMesh.visible = true;
-        if (this._lastSteerDir !== 0) {
-          this._lastSteerDir = 0;
-          if (this.callbacks.onSteerChange) this.callbacks.onSteerChange(0);
+        this._clearAllInputs();
+        if (this._lastWrongWay) {
+          this._lastWrongWay = false;
+          if (this.callbacks.onWrongWayChange) this.callbacks.onWrongWayChange(false);
         }
         if (this._lastCountdownStep !== null) {
           this._lastCountdownStep = null;
@@ -670,15 +739,15 @@ export class RaceScene {
         }
       }
     } else if (this.phase === 'FINISH') {
-      // Player coasts down to a gentle stop; bots keep driving as ambience; camera slowly orbits
-      this.player.speed = Math.max(0, this.player.speed - CONFIG.offRoadDecel * 0.8 * dt);
-      this.player.steerValue *= Math.exp(-6 * dt);
-      this.player.progress += (this.player.speed * dt) / this.track.length;
-      this.player.t = wrapT(this.player.progress);
+      // Disable input & brake smoothly to a stop while orbit camera plays; bots keep driving
+      _frameInput.accel = false;
+      _frameInput.brake = false;
+      _frameInput.steer = 0;
+      stepPlayerPhysics(this.player, _frameInput, dt, this.track, _projScratch, true);
 
       this.botPool.update(dt, this.track, this.player, true);
       this._syncPlayerCarTransform();
-      this.cameraRig.updateOrbit(dt, this.player, this.track);
+      this.cameraRig.updateOrbit(dt, this.player);
     }
 
     // Render frame
@@ -717,12 +786,15 @@ export class RaceScene {
     window.removeEventListener('resize', this._onResize);
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
-    this.canvas.removeEventListener('pointerdown', this._onPointerDown);
-    this.canvas.removeEventListener('pointermove', this._onPointerMove);
-    this.canvas.removeEventListener('pointerup', this._onPointerUp);
-    this.canvas.removeEventListener('pointercancel', this._onPointerUp);
+    window.removeEventListener('blur', this._onClearInputs);
+    document.removeEventListener('visibilitychange', this._onVisibilityChange);
     this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
+
+    for (let i = 0; i < this._buttonCleanups.length; i += 1) {
+      this._buttonCleanups[i]();
+    }
+    this._buttonCleanups.length = 0;
 
     if (this._devOverlay && this._devOverlay.parentNode) {
       this._devOverlay.parentNode.removeChild(this._devOverlay);

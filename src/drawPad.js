@@ -1,4 +1,4 @@
-import { hasSelfIntersection } from './trackBuilder.js';
+import { validateTrackGeometry } from './trackBuilder.js';
 
 const MIN_POINT_DISTANCE_PX = 18;
 const MIN_POINT_DISTANCE_SQ = MIN_POINT_DISTANCE_PX * MIN_POINT_DISTANCE_PX;
@@ -126,12 +126,13 @@ export class DrawPad {
       };
     }
 
-    if (hasSelfIntersection(this.points)) {
+    const geoCheck = validateTrackGeometry(this.points);
+    if (!geoCheck.ok) {
       return {
         pointCount,
         isClosed: true,
         isValid: false,
-        reason: 'Track crosses itself, redraw',
+        reason: geoCheck.reason,
       };
     }
 

@@ -28,20 +28,20 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
 - **Input:** steering locked until `GO!`.
 
 ## 4. `RACE` — 3D Arcade Racing
-- **Camera:** defaults to smoothed third-person **chase cam**; toggleable mid-race to first-person **hood cam** via the top HUD camera button (`>= 44px` touch target, stops pointer propagation so it never steers) or the `C` key on desktop. Saved in `localStorage` (`trackracer:camera`).
-- **Controls:**
-  - Mobile: hold **left half** of screen = steer left, **right half** = steer right (whole screen halves are touch zones). Auto-accelerate. Two translucent arrow indicators (`<` / `>`) at the bottom-left highlight while pressed.
-  - Desktop: `A`/`D` or `←`/`→` to steer, `C` to toggle camera. Auto-accelerate.
+- **Camera:** defaults to smoothed third-person **chase cam** following the car's world position & heading; toggleable mid-race to first-person **hood cam** via the top HUD camera button (`>= 48px`, stops pointer propagation) or `C` key. Saved in `localStorage` (`trackracer:camera`). Reversing never flips the camera.
+- **Controls (unified keyboard + multi-touch input state):**
+  - Mobile: bottom-left `<` / `>` buttons (`>= 72px`) to steer; bottom-right **GAS** (`>= 88px`) and **BRK/REV** (`>= 72px`) pedals (multi-touch via per-button `pointerId`, no half-screen zones).
+  - Desktop: `W`/`↑` Gas, `S`/`↓` Brake/Reverse, `A`/`D` or `←`/`→` Steer, `C` Camera toggle.
 - **Physics & feel:**
-  - Player car tracks `t` (`0.0 → 1.0` along the spline) and `lateralOffset` (`-roadHalfWidth → +roadHalfWidth`).
-  - Off-road (`|lateralOffset| > roadHalfWidth`) cuts max speed by 40% and adds subtle camera rumble.
-  - Camera rolls into turns (subtler in chase mode, stronger in hood mode) and widens FOV at top speed in both modes.
+  - Free-roam world XZ player physics (`x, z, yaw, speed`) with gradual acceleration, braking, reverse (`25%` max), coasting drag, and grip-based lateral velocity. No auto-steering or invisible walls.
+  - Off-road beyond `roadHalfWidth + curbWidth` smoothly ramps speed cap to `~0.45×` and reduces grip, with subtle camera rumble.
+  - Windowed nearest-point spline query drives off-road blend, monotonic lap progress (rejecting implausible jumps & reverse lap farming), ranking, minimap, and wrong-way warning.
 - **HUD:**
-  - Top-left: `LAP 1/3`
-  - Top-center: 2D mini-map of the drawn track with player and bot dots
+  - Top-left: small `✕` exit button + `LAP 1/3`
+  - Top-center: 2D mini-map of the drawn track with player (real XZ) and 4 bot dots (+ `WRONG WAY!` pill when needed)
   - Top-right: `POS 2/5` (yellow rank numeral) + camera toggle button
-  - Bottom-left: translucent `<` / `>` steering indicators
-  - Bottom-right: speedometer arc gauge + `KM/H`
+  - Bottom-left: multi-touch `<` / `>` steer buttons
+  - Bottom-right: enlarged speedometer (`KM/H` + smooth needle + `R` reverse badge) placed directly left of the Brake & Gas pedals.
 
 ## 5. `FINISH` — Results Overlay *(Implemented in Phase 3)*
 - **Visuals:** player car coasts down while camera smoothly orbits around it; bots continue driving as ambience.

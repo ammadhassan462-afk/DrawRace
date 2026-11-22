@@ -8,6 +8,7 @@
 | 1 | Main menu, 2D draw pad, spline validation & mockup restyle | ☑ |
 | 2 | 3D track builder, player car, chase/hood camera rig, driving | ☑ |
 | 3 | AI bots, laps, finish screen & complete race loop | ☑ |
+| 3.5 | Manual driving, wider road, pedals & free-roam physics | ☑ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 
@@ -40,6 +41,14 @@
 - [x] Add Finish screen: trophy (top 3) / checkered flag (4th–5th), placement ribbon variants, `mm:ss.xx` total time, capped 72-particle 2D confetti for top 3 only (4 s), slow orbit camera, **Race Again**, and **Draw New Track**.
 - [x] Add proper `.dispose()` cleanup across all geometries, materials, textures, confetti loop, and listeners (verified 0 growth over 10 cycles).
 - **Exit criteria:** full playable loop from title menu → drawing a track → crossing the finish line → starting a new track.
+
+## Phase 3.5: Manual Driving, Wider Road & Pedals
+- [x] Replace spline-locked player movement with free-roam world-XZ arcade physics (`src/playerPhysics.js`: manual throttle/brake/reverse/coasting, speed-dependent yaw rate, grip-based lateral velocity, smooth off-road ramp to `0.45×` across curbs, no invisible walls).
+- [x] Add windowed nearest-point spline projection (`track.projectPointNear`) for off-road factor, anti-exploit lap progress, ranking, minimap, and wrong-way detection.
+- [x] Widen road to `roadHalfWidth: 11.0` (`~1.7×`), scale `trackWorldSize` to `420`, add light point smoothing, ribbon fold rejection (`"Track too tight, redraw"`), and close-section clearance rejection (`"Track sections too close, redraw"`).
+- [x] Switch chase/hood cameras to follow car world position & heading (no flip on reverse, roll from yaw rate), convert player-bot contact to world-space proximity, and define bot lanes as fractions of `roadHalfWidth`.
+- [x] Add unified keyboard + multi-touch button input (`W/S/A/D`/arrows + bottom-left `>= 72px` steer buttons + bottom-right `>= 88px` Gas & `>= 72px` Brake/Rev pedals, blur/visibility cleanup) and enlarged speedometer with smooth needle + `R` badge.
+- **Exit criteria:** full manual control with no auto-steering or invisible walls, zero HUD overlap on `844×390` and `667×375`, ~20–25 s clean lap, and 0 leaks over 10 cycles.
 
 ## Phase 4: Polish, Assets & Audio
 - [ ] Replace placeholder player and bot primitives with low-poly `.glb` cars from `public/assets/models/` (pick a blue/white-striped look for the player car, recolor via material if needed; distinct bot colors).

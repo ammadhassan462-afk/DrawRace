@@ -196,12 +196,12 @@
           <div class="modal-body">
             <ol class="help-steps">
               <li><strong>Draw a loop:</strong> sketch any closed circuit with your finger or mouse.</li>
-              <li><strong>Race against bots:</strong> your car accelerates automatically—stay on the asphalt!</li>
-              <li><strong>Finish 3 laps:</strong> cross the checkered line first for a podium finish.</li>
+              <li><strong>Race against bots:</strong> control gas, brake/reverse, and steering to stay on the asphalt.</li>
+              <li><strong>Finish 3 laps:</strong> cross the checkered line first for a podium trophy.</li>
             </ol>
             <div class="help-controls">
-              <p><strong>Mobile:</strong> Hold the left or right half of the screen to steer.</p>
-              <p><strong>Desktop:</strong> Press <code>A</code>/<code>D</code> or <code>&larr;</code>/<code>&rarr;</code> to steer.</p>
+              <p><strong>Mobile:</strong> Bottom-left arrows to steer; bottom-right Gas &amp; Brake/Reverse pedals.</p>
+              <p><strong>Desktop:</strong> <code>W</code>/<code>&uarr;</code> Gas, <code>S</code>/<code>&darr;</code> Brake/Reverse, <code>A</code>/<code>D</code> or <code>&larr;</code>/<code>&rarr;</code> Steer, <code>C</code> Camera.</p>
             </div>
           </div>
           <div class="modal-footer">
@@ -344,29 +344,51 @@
         </div>
       </div>
 
-      <!-- Bottom-left translucent steering arrow indicators (visual feedback; whole halves steer) -->
-      <div id="steer-indicators" class="steer-indicators" aria-hidden="true">
-        <div id="steer-ind-left" class="steer-ind">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="15 18 9 12 15 6" />
-          </svg>
-        </div>
-        <div id="steer-ind-right" class="steer-ind">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
-            <polyline points="9 18 15 12 9 6" />
-          </svg>
-        </div>
+      <!-- Wrong-way indicator -->
+      <div id="wrong-way-banner" class="wrong-way-banner" aria-live="polite" hidden>
+        WRONG WAY!
       </div>
 
-      <!-- Bottom-right speedometer arc + KM/H -->
-      <div id="hud-speedo" class="speedo" aria-label="Speedometer">
-        <svg class="speedo-arc" viewBox="0 0 120 120" aria-hidden="true">
-          <circle class="speedo-track" cx="60" cy="60" r="50" />
-          <circle id="speedo-fill" class="speedo-fill" cx="60" cy="60" r="50" />
-        </svg>
-        <div class="speedo-readout">
-          <span class="speedo-unit">KM/H</span>
-          <span id="speedo-value" class="speedo-value">0</span>
+      <!-- Bottom-left multi-touch steering buttons (>= 72px each) -->
+      <div id="steer-controls" class="steer-controls">
+        <button id="btn-steer-left" class="touch-ctrl steer-btn" type="button" aria-label="Steer Left">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="15 18 9 12 15 6" />
+          </svg>
+        </button>
+        <button id="btn-steer-right" class="touch-ctrl steer-btn" type="button" aria-label="Steer Right">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 18 15 12 9 6" />
+          </svg>
+        </button>
+      </div>
+
+      <!-- Bottom-right cluster: Enlarged Speedometer (left of pedals) + Brake & Gas Pedals (at right edge) -->
+      <div id="race-bottom-right" class="race-bottom-right">
+        <div id="hud-speedo" class="speedo" aria-label="Speedometer">
+          <svg class="speedo-arc" viewBox="0 0 140 140" aria-hidden="true">
+            <circle class="speedo-track" cx="70" cy="70" r="58" />
+            <circle id="speedo-fill" class="speedo-fill" cx="70" cy="70" r="58" />
+            <g id="speedo-needle" class="speedo-needle">
+              <polygon points="67.5,70 72.5,70 70,18" fill="#F8C808" />
+              <circle cx="70" cy="70" r="5.5" fill="#FFFFFF" />
+            </g>
+          </svg>
+          <div class="speedo-readout">
+            <span class="speedo-unit">KM/H</span>
+            <span id="speedo-value" class="speedo-value">0</span>
+            <span id="speedo-rev" class="speedo-rev" hidden>R</span>
+          </div>
+        </div>
+
+        <div class="pedal-controls">
+          <button id="btn-pedal-brake" class="touch-ctrl pedal-btn pedal-btn--brake" type="button" aria-label="Brake or Reverse">
+            <span class="pedal-label">BRK</span>
+            <span class="pedal-sub">REV</span>
+          </button>
+          <button id="btn-pedal-gas" class="touch-ctrl pedal-btn pedal-btn--gas" type="button" aria-label="Accelerate">
+            <span class="pedal-label">GAS</span>
+          </button>
         </div>
       </div>
 

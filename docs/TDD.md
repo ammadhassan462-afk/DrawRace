@@ -17,9 +17,10 @@ index.html / style.css
    ├── menu.js         (title screen, Settings sound toggle, Help overlay)
    ├── drawPad.js      (2D canvas + closed-loop & self-intersection validation)
    ├── carMesh.js      (merged 1-draw-call vertex-colored placeholder car factory)
-   ├── trackBuilder.js (spline + flat ribbon geometry + merged start arch + procedural textures)
-   ├── cameraRig.js    (chase/hood camera rig, smoothing, roll/FOV, shake, finish orbit, persistence)
-   ├── raceScene.js    (renderer, sky, ground, lights, player car, bots, steering, mini-map, F3 dev overlay)
+   ├── playerPhysics.js (free-roam world-XZ arcade physics, grip, off-road ramp, lap progress)
+   ├── trackBuilder.js (spline + wider flat ribbon + fold/clearance validation + windowed projection)
+   ├── cameraRig.js    (car-following chase/hood camera rig, yaw-rate roll, FOV, shake, orbit)
+   ├── raceScene.js    (renderer, unified keyboard+multi-touch input, bots, world-space contact, minimap)
    ├── bots.js         (4-bot AI pool, seeded speeds, sinusoidal weaving, bump avoidance)
    └── audio.js        (Web Audio)
 ```

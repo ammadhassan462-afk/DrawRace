@@ -112,6 +112,126 @@ export function normalizePointsToWorld(points2D, worldSize = CONFIG.trackWorldSi
 }
 
 /**
+ * Light closed-loop Laplacian smoothing pass on normalized world points
+ * to remove hand-drawn jitter and prevent false micro-folds on wider roads.
+ */
+function smoothClosedPoints(points, passes = CONFIG.trackSmoothPasses) {
+  let curr = points;
+  const n = curr.length;
+  if (n < 4 || passes <= 0) return curr;
+
+  for (let pass = 0; pass < passes; pass += 1) {
+    const next = new Array(n);
+    for (let i = 0; i < n; i += 1) {
+      const prevPt = curr[(i - 1 + n) % n];
+      const currPt = curr[i];
+      const nextPt = curr[(i + 1) % n];
+      next[i] = new THREE.Vector3(
+        prevPt.x * 0.2 + currPt.x * 0.6 + nextPt.x * 0.2,
+        0,
+        prevPt.z * 0.2 + currPt.z * 0.6 + nextPt.z * 0.2,
+      );
+    }
+    curr = next;
+  }
+  return curr;
+}
+
+/**
+ * Validate a drawn 2D loop for:
+ *  1. Self-intersection ("Track crosses itself, redraw")
+ *  2. Inner-edge ribbon folding on tight turns ("Track too tight, redraw")
+ *  3. Non-adjacent road sections closer than 2*(roadHalfWidth+curbWidth)+margin ("Track sections too close, redraw")
+ *
+ * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ * @returns {{ ok: boolean, reason: string }}
+ */
+export function validateTrackGeometry(points2D) {
+  if (hasSelfIntersection(points2D)) {
+    return { ok: false, reason: 'Track crosses itself, redraw' };
+  }
+
+  const worldPoints = smoothClosedPoints(
+    normalizePointsToWorld(points2D, CONFIG.trackWorldSize),
+    CONFIG.trackSmoothPasses,
+  );
+  const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
+  const segCount = Math.min(200, CONFIG.trackSamples);
+  const spaced = curve.getSpacedPoints(segCount);
+
+  const halfTotal = CONFIG.roadHalfWidth + CONFIG.curbWidth;
+  const tanX = new Float32Array(segCount);
+  const tanZ = new Float32Array(segCount);
+  const latX = new Float32Array(segCount);
+  const latZ = new Float32Array(segCount);
+
+  let totalLen = 0;
+  for (let i = 0; i < segCount; i += 1) {
+    const prev = spaced[(i - 1 + segCount) % segCount];
+    const next = spaced[(i + 1) % segCount];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const len = Math.hypot(tx, tz) || 1;
+    tanX[i] = tx / len;
+    tanZ[i] = tz / len;
+    latX[i] = -tanZ[i];
+    latZ[i] = tanX[i];
+
+    const curr = spaced[i];
+    const stepNext = spaced[i + 1];
+    totalLen += Math.hypot(stepNext.x - curr.x, stepNext.z - curr.z);
+  }
+
+  // 1. Fold check: adjacent outer/inner ribbon edges must both advance forward along the tangent
+  for (let i = 0; i < segCount; i += 1) {
+    const j = (i + 1) % segCount;
+    const p0 = spaced[i];
+    const p1 = spaced[j];
+
+    const r0x = p0.x + latX[i] * halfTotal;
+    const r0z = p0.z + latZ[i] * halfTotal;
+    const r1x = p1.x + latX[j] * halfTotal;
+    const r1z = p1.z + latZ[j] * halfTotal;
+
+    const l0x = p0.x - latX[i] * halfTotal;
+    const l0z = p0.z - latZ[i] * halfTotal;
+    const l1x = p1.x - latX[j] * halfTotal;
+    const l1z = p1.z - latZ[j] * halfTotal;
+
+    const avgTx = (tanX[i] + tanX[j]) * 0.5;
+    const avgTz = (tanZ[i] + tanZ[j]) * 0.5;
+
+    const dotR = (r1x - r0x) * avgTx + (r1z - r0z) * avgTz;
+    const dotL = (l1x - l0x) * avgTx + (l1z - l0z) * avgTz;
+    if (dotR <= 0.05 || dotL <= 0.05) {
+      return { ok: false, reason: 'Track too tight, redraw' };
+    }
+  }
+
+  // 2. Non-adjacent section clearance check (prevents overlapping roads & ambiguous projection)
+  const minClearance = 2 * halfTotal + CONFIG.minSectionClearanceMargin;
+  const minClearanceSq = minClearance * minClearance;
+  const segLen = totalLen / segCount;
+  const skipSamples = Math.max(4, Math.ceil((minClearance * 1.75) / Math.max(segLen, 0.1)));
+
+  for (let i = 0; i < segCount; i += 1) {
+    const pi = spaced[i];
+    for (let j = i + skipSamples; j < segCount; j += 1) {
+      // Also respect wrap-around arc distance
+      if (segCount - (j - i) < skipSamples) continue;
+      const pj = spaced[j];
+      const dx = pj.x - pi.x;
+      const dz = pj.z - pi.z;
+      if (dx * dx + dz * dz < minClearanceSq) {
+        return { ok: false, reason: 'Track sections too close, redraw' };
+      }
+    }
+  }
+
+  return { ok: true, reason: '' };
+}
+
+/**
  * Procedural 512x512 asphalt texture with subtle surface grain, edge lines, and dashed center line.
  */
 function createAsphaltTexture() {
@@ -236,7 +356,8 @@ function createGrassTexture() {
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(60, 60);
+  const repeat = Math.round(CONFIG.groundSize / 24);
+  tex.repeat.set(repeat, repeat);
   tex.anisotropy = 4;
   return tex;
 }
@@ -526,16 +647,25 @@ function buildStartArchMesh(origin, tangent) {
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
  */
 export function buildTrack(points2D) {
-  const worldPoints = normalizePointsToWorld(points2D, CONFIG.trackWorldSize);
+  const worldPoints = smoothClosedPoints(
+    normalizePointsToWorld(points2D, CONFIG.trackWorldSize),
+    CONFIG.trackSmoothPasses,
+  );
   const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
   const length = curve.getLength();
 
   const segCount = CONFIG.trackSamples;
   const spaced = curve.getSpacedPoints(segCount); // length = segCount + 1
 
-  // Precompute XZ laterals and cumulative arc distances for seamless UV mapping
+  // Precompute XZ laterals, cumulative distances, and flat lookup tables for windowed nearest-point projection
   const laterals = new Array(segCount);
   const distances = new Float32Array(segCount + 1);
+  const sampleX = new Float32Array(segCount);
+  const sampleZ = new Float32Array(segCount);
+  const sampleTanX = new Float32Array(segCount);
+  const sampleTanZ = new Float32Array(segCount);
+  const sampleLatX = new Float32Array(segCount);
+  const sampleLatZ = new Float32Array(segCount);
   distances[0] = 0;
 
   for (let i = 0; i < segCount; i += 1) {
@@ -544,10 +674,19 @@ export function buildTrack(points2D) {
     const tx = next.x - prev.x;
     const tz = next.z - prev.z;
     const tLen = Math.hypot(tx, tz) || 1;
+    const ux = tx / tLen;
+    const uz = tz / tLen;
     // Lateral vector strictly on XZ plane: (-tangent.z, 0, tangent.x) normalized
-    laterals[i] = new THREE.Vector3(-tz / tLen, 0, tx / tLen);
+    laterals[i] = new THREE.Vector3(-uz, 0, ux);
 
     const curr = spaced[i];
+    sampleX[i] = curr.x;
+    sampleZ[i] = curr.z;
+    sampleTanX[i] = ux;
+    sampleTanZ[i] = uz;
+    sampleLatX[i] = -uz;
+    sampleLatZ[i] = ux;
+
     const stepNext = spaced[i + 1];
     distances[i + 1] = distances[i] + Math.hypot(stepNext.x - curr.x, stepNext.z - curr.z);
   }
@@ -659,6 +798,63 @@ export function buildTrack(points2D) {
     return out;
   }
 
+  /**
+   * Windowed nearest-point projection onto the closed track centerline around `hintT`.
+   * Writes { t, lateralDist, tanX, tanZ } into caller-supplied `out` with zero allocations.
+   */
+  function projectPointNear(x, z, hintT, out) {
+    const wrappedHint = wrapT(hintT);
+    const centerIdx = Math.floor(wrappedHint * segCount) % segCount;
+    const halfWindow = 28;
+
+    let bestIdx = centerIdx;
+    let bestSegFrac = 0;
+    let bestDistSq = Infinity;
+    let bestProjX = 0;
+    let bestProjZ = 0;
+
+    for (let offset = -halfWindow; offset <= halfWindow; offset += 1) {
+      const i = (centerIdx + offset + segCount) % segCount;
+      const j = (i + 1) % segCount;
+
+      const ax = sampleX[i];
+      const az = sampleZ[i];
+      const abx = sampleX[j] - ax;
+      const abz = sampleZ[j] - az;
+      const abLenSq = abx * abx + abz * abz;
+      let u = 0;
+      if (abLenSq > 1e-8) {
+        u = ((x - ax) * abx + (z - az) * abz) / abLenSq;
+        if (u < 0) u = 0;
+        else if (u > 1) u = 1;
+      }
+
+      const px = ax + abx * u;
+      const pz = az + abz * u;
+      const dx = x - px;
+      const dz = z - pz;
+      const dSq = dx * dx + dz * dz;
+      if (dSq < bestDistSq) {
+        bestDistSq = dSq;
+        bestIdx = i;
+        bestSegFrac = u;
+        bestProjX = px;
+        bestProjZ = pz;
+      }
+    }
+
+    const tx = sampleTanX[bestIdx];
+    const tz = sampleTanZ[bestIdx];
+    const lx = sampleLatX[bestIdx];
+    const lz = sampleLatZ[bestIdx];
+
+    out.t = wrapT((bestIdx + bestSegFrac) / segCount);
+    out.lateralDist = (x - bestProjX) * lx + (z - bestProjZ) * lz;
+    out.tanX = tx;
+    out.tanZ = tz;
+    return out;
+  }
+
   function dispose() {
     roadGeo.dispose();
     roadMat.dispose();
@@ -688,6 +884,7 @@ export function buildTrack(points2D) {
     getPointAt,
     getTangentAt,
     getLateralAt,
+    projectPointNear,
     dispose,
   };
 }

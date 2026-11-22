@@ -24,15 +24,15 @@ Menu → Draw a loop → Race! → 3-2-1-GO! countdown → 3 laps vs bots → Fi
 ## 5. Controls
 | Platform | Input | Action |
 |---|---|---|
-| Mobile | Hold left half of screen | Steer left (bottom-left `<` indicator highlights) |
-| Mobile | Hold right half of screen | Steer right (bottom-left `>` indicator highlights) |
-| Mobile | Tap camera icon in top HUD (`>= 44px` target) | Toggle Chase / Hood camera |
-| Desktop | `A` / `←` | Steer left |
-| Desktop | `D` / `→` | Steer right |
+| Mobile | Hold bottom-left `<` / `>` buttons (`>= 72px`) | Steer left / right (multi-touch with pedals) |
+| Mobile | Hold bottom-right **GAS** (`>= 88px`) / **BRK/REV** (`>= 72px`) | Accelerate / Brake & Reverse |
+| Mobile | Tap camera icon in top HUD (`>= 48px` target) | Toggle Chase / Hood camera |
+| Desktop | `W` / `↑` | Accelerate |
+| Desktop | `S` / `↓` | Brake, then reverse below speed threshold |
+| Desktop | `A` / `←` and `D` / `→` | Steer left / right (left + right cancel) |
 | Desktop | `C` | Toggle Chase / Hood camera |
-| All | (none) | Acceleration is automatic |
 
-Steering is locked during the countdown until `GO!`.
+Steering and throttle are locked during the countdown until `GO!`.
 
 ## 6. Mechanics
 
@@ -53,15 +53,14 @@ Steering is locked during the countdown until `GO!`.
 - Self-intersecting or degenerate drawings: handling **TBD** (see [TDD.md](TDD.md) open issues).
 
 ### 6.4 Player Movement & Camera
-- Position is expressed as spline progress `t` (0–1) plus `lateralOffset` across the road.
-- The player car (blue arcade sports car with white racing stripes; placeholder primitive in Phase 2, `.glb` in Phase 4) is visible on the track and faces `-Z`.
-- Speed accelerates automatically up to a max.
-- Leaving the road (`|lateralOffset| > roadHalfWidth`) reduces max speed by **40%** and adds camera rumble.
+- **Free-roam arcade model (world XZ):** player state is `(x, z)` world position, `yaw` heading, and signed forward `speed`. Steering input is the only thing that changes heading (no auto-steering, no curve-following, no invisible wall).
+- **Speed & grip:** manual gas (gradual acceleration tapering near top speed), brake, reverse (up to `25%` of top speed once near zero), and coasting drag. Velocity follows heading with a grip factor (crisp on asphalt, slight slide on grass).
+- **Off-road:** lateral distance beyond `roadHalfWidth + curbWidth` smoothly ramps top speed down to `~0.45×` and reduces grip across the curb zone (never stops the car, no lateral clamp).
+- **Spline queries:** windowed nearest-point projection provides `t`, signed lateral distance, and tangent for off-road blend, lap progress, ranking, minimap, and wrong-way detection.
 - **Camera modes:**
-  - **Chase Cam (default):** smoothed third-person follow behind and above the player car (`(0, 2.5, 6)` starting offset in car-local space), looking ahead along the spline. Subtle camera roll into turns.
-  - **Hood Cam (toggle):** first-person view (`(0, 1.1, -0.5)` starting offset); car body mesh is hidden (or only hood shown). Stronger turn roll.
-  - Mid-race toggle via top HUD camera button or `C` key; choice persisted in `localStorage` under `trackracer:camera` (default `chase`).
-  - Dynamic FOV boost applies in both camera modes.
+  - **Chase Cam (default):** smoothed third-person follow behind the car's position & heading (`(0, 2.7, 6.4)`). Reversing never flips the camera. Roll comes from yaw rate.
+  - **Hood Cam (toggle):** first-person view (`(0, 1.15, -0.5)`); car body mesh hidden.
+  - Mid-race toggle via top HUD camera button or `C` key; choice persisted in `localStorage` (`trackracer:camera`, default `chase`). Dynamic FOV boost applies in both modes.
 
 ### 6.5 AI Bots
 - 3–5 bots (4 in the Phase 3 build), each with a different speed and color variant.
