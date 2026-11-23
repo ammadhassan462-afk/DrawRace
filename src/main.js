@@ -35,6 +35,7 @@ const cameraModeLabel = document.getElementById('camera-mode-label');
 const hudLapNum = document.getElementById('hud-lap-num');
 const hudPosNum = document.getElementById('hud-pos-num');
 const wrongWayBanner = document.getElementById('wrong-way-banner');
+const recoveryBanner = document.getElementById('recovery-banner');
 const btnSteerLeft = document.getElementById('btn-steer-left');
 const btnSteerRight = document.getElementById('btn-steer-right');
 const btnPedalBrake = document.getElementById('btn-pedal-brake');
@@ -336,6 +337,9 @@ function setState(nextState, payload) {
           },
           onWrongWayChange(isWrongWay) {
             wrongWayBanner.hidden = !isWrongWay;
+          },
+          onRecoveryChange(visible) {
+            if (recoveryBanner) recoveryBanner.hidden = !visible;
           },
           onCameraModeChange(mode) {
             cameraModeLabel.textContent = mode === 'hood' ? 'HOOD' : 'CHASE';

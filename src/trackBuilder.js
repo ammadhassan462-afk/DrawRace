@@ -816,8 +816,8 @@ function mergeSimpleGeometries(geoA, geoB) {
 /**
  * Build the flat checkered Start/Finish strip quad at t = 0.
  */
-function buildStartStripMesh(origin, tangent, lateral, texture) {
-  const hw = CONFIG.roadHalfWidth;
+function buildStartStripMesh(origin, tangent, lateral, texture, roadHalfWidth = CONFIG.roadHalfWidth) {
+  const hw = roadHalfWidth;
   const hl = CONFIG.startLineLength * 0.5;
   const y = 0.04;
 
@@ -867,8 +867,8 @@ function buildStartStripMesh(origin, tangent, lateral, texture) {
  * Build the Start/Finish Arch Gate at t = 0 as ONE merged BufferGeometry with vertex colors (1 draw call).
  * Two steel-gray pillars flanking the road + overhead arcade-blue banner with checkered ends.
  */
-function buildStartArchMesh(origin, tangent) {
-  const spanHalf = CONFIG.roadHalfWidth + CONFIG.curbWidth + 0.9;
+function buildStartArchMesh(origin, tangent, roadHalfWidth = CONFIG.roadHalfWidth, curbWidth = CONFIG.curbWidth) {
+  const spanHalf = roadHalfWidth + curbWidth + 0.9;
   const pillarHeight = 7.4;
   const bannerY = 6.2;
   const bannerHeight = 1.7;
@@ -945,10 +945,561 @@ function buildStartArchMesh(origin, tangent) {
 }
 
 /**
+ * Smooth ramp surface height profile for normalized progress u in [0, 1].
+ * Flush with road at u = 0 (f(0) = 0, f'(0) = 0) and clean takeoff lip at u = 1 (f(1) = 1, f'(1) = 1.3).
+ */
+export function evaluateRampHeight(u, height) {
+  const t = u < 0 ? 0 : u > 1 ? 1 : u;
+  return height * (1.7 * t * t - 0.7 * t * t * t);
+}
+
+/**
+ * Analytical vertical slope dy/ds (rise per world unit) along the ramp at normalized progress u.
+ */
+export function evaluateRampSlope(u, height, length) {
+  const t = u < 0 ? 0 : u > 1 ? 1 : u;
+  return (height / Math.max(0.1, length)) * (3.4 * t - 2.1 * t * t);
+}
+
+/**
+ * Compute deterministic, road-bounded lateral offset for a ramp from its index & track seed.
+ * Cycles deterministically across Left, Right, and Center slots (never all centered) while
+ * guaranteeing the full ramp width stays strictly inside `roadHalfWidth - edgeMargin`.
+ */
+export function computeRampLateralOffset(rampIndex, seedIdx, roadHalfWidth, halfWidth) {
+  const cfg = CONFIG.ramps;
+  const edgeMargin = cfg.edgeMargin !== undefined ? cfg.edgeMargin : 2.0;
+  const offsetScale = cfg.offsetScale !== undefined ? cfg.offsetScale : 0.78;
+  const maxSafeOffset = Math.max(0, roadHalfWidth - halfWidth - edgeMargin);
+  if (maxSafeOffset < 0.5) return 0;
+
+  // Deterministic Left / Right / Center pattern seeded by track geometry (consistent per track)
+  const baseSide = seedIdx % 2 === 0 ? -1 : 1;
+  const slot = rampIndex % 3;
+  const dir = slot === 0 ? baseSide : slot === 1 ? -baseSide : 0;
+  return dir * maxSafeOffset * offsetScale;
+}
+
+/**
+ * Scan the sampled track spline to find 1-2 safe, straight, well-cleared ramp placements.
+ * Guarantees ramps sit well away from the t=0 start/finish arch & grid and have a clear
+ * landing stretch ahead so the player never launches into an immediate barrier or hairpin.
+ */
+export function findSafeRamps(sampleTanX, sampleTanZ, totalLength, roadHalfWidth) {
+  const segCount = sampleTanX.length;
+  const cfg = CONFIG.ramps;
+  if (!cfg || cfg.maxCount <= 0 || totalLength < cfg.length + cfg.landingClearance + 40) {
+    return [];
+  }
+
+  const rampSpanT = cfg.length / totalLength;
+  const landingSpanT = cfg.landingClearance / totalLength;
+  const windowSegs = Math.max(4, Math.ceil((rampSpanT + landingSpanT) * segCount));
+  const minClear = cfg.minStartClearT;
+  const maxStartT = 1 - minClear - rampSpanT - landingSpanT * 0.5;
+  if (maxStartT <= minClear) return [];
+
+  // Score every candidate segment by maximum curvature (1 - dot) across ramp + landing zone
+  const candidates = [];
+  for (let i = 0; i < segCount; i += 1) {
+    const tStart = i / segCount;
+    if (tStart < minClear || tStart > maxStartT) continue;
+
+    let totalBend = 0;
+    let maxStepBend = 0;
+    const tx0 = sampleTanX[i];
+    const tz0 = sampleTanZ[i];
+
+    for (let step = 1; step <= windowSegs; step += 1) {
+      const prev = (i + step - 1) % segCount;
+      const curr = (i + step) % segCount;
+      const stepDot = sampleTanX[prev] * sampleTanX[curr] + sampleTanZ[prev] * sampleTanZ[curr];
+      const stepBend = Math.max(0, 1 - stepDot);
+      totalBend += stepBend;
+      if (stepBend > maxStepBend) maxStepBend = stepBend;
+
+      const alignDot = tx0 * sampleTanX[curr] + tz0 * sampleTanZ[curr];
+      totalBend += Math.max(0, 1 - alignDot) * 0.25;
+    }
+
+    candidates.push({ idx: i, tStart, score: totalBend + maxStepBend * 6 });
+  }
+
+  candidates.sort((a, b) => a.score - b.score);
+
+  const selected = [];
+  const halfWidth = roadHalfWidth * cfg.widthFraction;
+  for (let c = 0; c < candidates.length && selected.length < cfg.maxCount; c += 1) {
+    const cand = candidates[c];
+    // For a second ramp, require a genuinely clean straight stretch (not a tight curve)
+    if (selected.length > 0 && cand.score > 0.35) break;
+
+    let tooClose = false;
+    for (let s = 0; s < selected.length; s += 1) {
+      let dt = Math.abs(cand.tStart - selected[s].tStart);
+      if (dt > 0.5) dt = 1 - dt;
+      if (dt < cfg.minSpacingT) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const seedIdx = selected.length === 0 ? cand.idx : selected[0]._seedIdx;
+    const lateralOffset = computeRampLateralOffset(selected.length, seedIdx, roadHalfWidth, halfWidth);
+
+    selected.push({
+      id: selected.length,
+      _seedIdx: seedIdx,
+      tStart: cand.tStart,
+      tEnd: (cand.tStart + rampSpanT) % 1,
+      spanT: rampSpanT,
+      length: cfg.length,
+      height: cfg.height,
+      halfWidth,
+      lateralOffset,
+    });
+  }
+
+  return selected;
+}
+
+/**
+ * Build all track ramps as ONE merged vertex-colored BufferGeometry (1 draw call).
+ * Follows the exact track spline & lateral basis so ramps blend seamlessly with the road,
+ * feature high-contrast yellow/orange edge rails and deck chevrons, and have solid skirts/back.
+ */
+function buildRampsMesh(ramps, curve) {
+  if (!ramps || ramps.length === 0) return null;
+
+  const slices = 12;
+  const positions = [];
+  const normals = [];
+  const colors = [];
+  const p = new THREE.Vector3();
+  const pPrev = new THREE.Vector3();
+  const pNext = new THREE.Vector3();
+  const tmpColor = new THREE.Color();
+
+  function pushQuad(ax, ay, az, bx, by, bz, cx, cy, cz, dx, dy, dz, hex) {
+    // Compute flat face normal from (b - a) x (c - a)
+    const abx = bx - ax;
+    const aby = by - ay;
+    const abz = bz - az;
+    const acx = cx - ax;
+    const acy = cy - ay;
+    const acz = cz - az;
+    let nx = aby * acz - abz * acy;
+    let ny = abz * acx - abx * acz;
+    let nz = abx * acy - aby * acx;
+    const nLen = Math.hypot(nx, ny, nz) || 1;
+    nx /= nLen;
+    ny /= nLen;
+    nz /= nLen;
+
+    tmpColor.setHex(hex);
+    const verts = [
+      ax, ay, az,
+      bx, by, bz,
+      cx, cy, cz,
+      ax, ay, az,
+      cx, cy, cz,
+      dx, dy, dz,
+    ];
+    for (let i = 0; i < 6; i += 1) {
+      positions.push(verts[i * 3], verts[i * 3 + 1], verts[i * 3 + 2]);
+      normals.push(nx, ny, nz);
+      colors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+    }
+  }
+
+  const baseElevation = 0.025;
+  const railFrac = 0.10; // Bright yellow/orange warning rails along outer 10% of ramp deck
+
+  for (let r = 0; r < ramps.length; r += 1) {
+    const ramp = ramps[r];
+    const hw = ramp.halfWidth;
+    const innerHw = hw * (1 - railFrac);
+
+    // Pre-sample slice cross-sections along the spline
+    const cxArr = new Float64Array(slices + 1);
+    const czArr = new Float64Array(slices + 1);
+    const lxArr = new Float64Array(slices + 1);
+    const lzArr = new Float64Array(slices + 1);
+    const yArr = new Float64Array(slices + 1);
+
+    for (let s = 0; s <= slices; s += 1) {
+      const u = s / slices;
+      const t = (ramp.tStart + u * ramp.spanT) % 1;
+      const tPrev = (t - 0.001 + 1) % 1;
+      const tNext = (t + 0.001) % 1;
+      curve.getPointAt(t, p);
+      curve.getPointAt(tPrev, pPrev);
+      curve.getPointAt(tNext, pNext);
+
+      const tx = pNext.x - pPrev.x;
+      const tz = pNext.z - pPrev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const ux = tx / tLen;
+      const uz = tz / tLen;
+
+      const latOff = ramp.lateralOffset || 0;
+      const latX = -uz;
+      const latZ = ux;
+
+      cxArr[s] = p.x + latX * latOff;
+      czArr[s] = p.z + latZ * latOff;
+      lxArr[s] = latX;
+      lzArr[s] = latZ;
+      yArr[s] = baseElevation + evaluateRampHeight(u, ramp.height);
+    }
+
+    for (let s = 0; s < slices; s += 1) {
+      const x0 = cxArr[s];
+      const z0 = czArr[s];
+      const lx0 = lxArr[s];
+      const lz0 = lzArr[s];
+      const y0 = yArr[s];
+
+      const x1 = cxArr[s + 1];
+      const z1 = czArr[s + 1];
+      const lx1 = lxArr[s + 1];
+      const lz1 = lzArr[s + 1];
+      const y1 = yArr[s + 1];
+
+      // Alternating arcade deck stripes + bright takeoff lip on final 2 slices
+      const isLip = s >= slices - 2;
+      const isBand = s % 2 === 1;
+      const deckColor = isLip ? 0xffa000 : isBand ? 0x5c6678 : 0x4b5364;
+      const railColor = s % 2 === 0 ? 0xf8c808 : 0x1e2c44;
+      const skirtColor = 0x2a364d;
+
+      // Center driving deck (CCW from +Y: left0 -> right0 -> right1 -> left1)
+      pushQuad(
+        x0 - lx0 * innerHw, y0, z0 - lz0 * innerHw,
+        x0 + lx0 * innerHw, y0, z0 + lz0 * innerHw,
+        x1 + lx1 * innerHw, y1, z1 + lz1 * innerHw,
+        x1 - lx1 * innerHw, y1, z1 - lz1 * innerHw,
+        deckColor,
+      );
+
+      // Left warning rail strip (CCW from +Y)
+      pushQuad(
+        x0 - lx0 * hw, y0, z0 - lz0 * hw,
+        x0 - lx0 * innerHw, y0, z0 - lz0 * innerHw,
+        x1 - lx1 * innerHw, y1, z1 - lz1 * innerHw,
+        x1 - lx1 * hw, y1, z1 - lz1 * hw,
+        railColor,
+      );
+
+      // Right warning rail strip (CCW from +Y)
+      pushQuad(
+        x0 + lx0 * innerHw, y0, z0 + lz0 * innerHw,
+        x0 + lx0 * hw, y0, z0 + lz0 * hw,
+        x1 + lx1 * hw, y1, z1 + lz1 * hw,
+        x1 + lx1 * innerHw, y1, z1 + lz1 * innerHw,
+        railColor,
+      );
+
+      // Left vertical side skirt (faces outward -lat)
+      pushQuad(
+        x0 - lx0 * hw, baseElevation, z0 - lz0 * hw,
+        x0 - lx0 * hw, y0, z0 - lz0 * hw,
+        x1 - lx1 * hw, y1, z1 - lz1 * hw,
+        x1 - lx1 * hw, baseElevation, z1 - lz1 * hw,
+        skirtColor,
+      );
+
+      // Right vertical side skirt (faces outward +lat)
+      pushQuad(
+        x0 + lx0 * hw, baseElevation, z0 + lz0 * hw,
+        x1 + lx1 * hw, baseElevation, z1 + lz1 * hw,
+        x1 + lx1 * hw, y1, z1 + lz1 * hw,
+        x0 + lx0 * hw, y0, z0 + lz0 * hw,
+        skirtColor,
+      );
+    }
+
+    // Solid back wall at u = 1 (faces forward into landing zone)
+    const xb = cxArr[slices];
+    const zb = czArr[slices];
+    const lxb = lxArr[slices];
+    const lzb = lzArr[slices];
+    const yb = yArr[slices];
+    pushQuad(
+      xb - lxb * hw, baseElevation, zb - lzb * hw,
+      xb - lxb * hw, yb, zb - lzb * hw,
+      xb + lxb * hw, yb, zb + lzb * hw,
+      xb + lxb * hw, baseElevation, zb + lzb * hw,
+      0x1e2c44,
+    );
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshLambertMaterial({ vertexColors: true });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/**
+ * Compute deterministic, road-bounded lateral offset for a boost pad from its index & track seed.
+ * Cycles deterministically across Right / Left / Center racing-line slots inside `roadHalfWidth - edgeMargin`.
+ */
+export function computeBoostLateralOffset(padIndex, seedIdx, roadHalfWidth, halfWidth) {
+  const cfg = CONFIG.boostPads;
+  const edgeMargin = cfg.edgeMargin !== undefined ? cfg.edgeMargin : 2.2;
+  const offsetScale = cfg.offsetScale !== undefined ? cfg.offsetScale : 0.80;
+  const maxSafeOffset = Math.max(0, roadHalfWidth - halfWidth - edgeMargin);
+  if (maxSafeOffset < 0.5) return 0;
+
+  // Opposite initial polarity from ramps for varied racing-line decisions across the lap
+  const baseSide = seedIdx % 2 === 0 ? 1 : -1;
+  const slot = padIndex % 3;
+  const dir = slot === 0 ? baseSide : slot === 1 ? -baseSide : 0;
+  return dir * maxSafeOffset * offsetScale;
+}
+
+/**
+ * Scan the sampled track spline to find 2-3 safe, deterministic boost pad placements.
+ * Strictly avoids the t=0 start/finish arch, ramp approach/body/landing zones, and sharp hairpins.
+ */
+export function findSafeBoostPads(sampleTanX, sampleTanZ, totalLength, roadHalfWidth, ramps = []) {
+  const segCount = sampleTanX.length;
+  const cfg = CONFIG.boostPads;
+  if (!cfg || cfg.maxCount <= 0 || totalLength < cfg.length + cfg.exitClearance + 40) {
+    return [];
+  }
+
+  const padSpanT = cfg.length / totalLength;
+  const exitSpanT = cfg.exitClearance / totalLength;
+  const windowSegs = Math.max(4, Math.ceil((padSpanT + exitSpanT) * segCount));
+  const minClear = cfg.minStartClearT;
+  const maxStartT = 1 - minClear - padSpanT;
+  if (maxStartT <= minClear) return [];
+
+  const rampClearT = cfg.minRampClearDist / totalLength;
+  const landingClearT = (CONFIG.ramps ? CONFIG.ramps.landingClearance : 46) / totalLength;
+
+  const candidates = [];
+  for (let i = 0; i < segCount; i += 1) {
+    const tStart = i / segCount;
+    if (tStart < minClear || tStart > maxStartT) continue;
+
+    // Reject any candidate overlapping or too close to a ramp's approach, body, or landing zone
+    let nearRamp = false;
+    for (let r = 0; r < ramps.length; r += 1) {
+      const ramp = ramps[r];
+      let rel = tStart - ramp.tStart;
+      if (rel < -0.5) rel += 1;
+      else if (rel > 0.5) rel -= 1;
+      if (rel > -(padSpanT + rampClearT) && rel < ramp.spanT + landingClearT + rampClearT * 0.4) {
+        nearRamp = true;
+        break;
+      }
+    }
+    if (nearRamp) continue;
+
+    // Score by curvature across pad + exit zone so boosts never fire into an immediate hairpin
+    let totalBend = 0;
+    let maxStepBend = 0;
+    const tx0 = sampleTanX[i];
+    const tz0 = sampleTanZ[i];
+    for (let step = 1; step <= windowSegs; step += 1) {
+      const prev = (i + step - 1) % segCount;
+      const curr = (i + step) % segCount;
+      const stepDot = sampleTanX[prev] * sampleTanX[curr] + sampleTanZ[prev] * sampleTanZ[curr];
+      const stepBend = Math.max(0, 1 - stepDot);
+      totalBend += stepBend;
+      if (stepBend > maxStepBend) maxStepBend = stepBend;
+
+      const alignDot = tx0 * sampleTanX[curr] + tz0 * sampleTanZ[curr];
+      totalBend += Math.max(0, 1 - alignDot) * 0.25;
+    }
+
+    candidates.push({ idx: i, tStart, score: totalBend + maxStepBend * 6 });
+  }
+
+  candidates.sort((a, b) => a.score - b.score);
+
+  const selected = [];
+  const halfWidth = roadHalfWidth * cfg.widthFraction;
+  for (let c = 0; c < candidates.length && selected.length < cfg.maxCount; c += 1) {
+    const cand = candidates[c];
+    // For 2nd & 3rd pads, require clean flowing road (avoid tight hairpins)
+    if (selected.length > 0 && cand.score > 0.45) break;
+
+    let tooClose = false;
+    for (let s = 0; s < selected.length; s += 1) {
+      let dt = Math.abs(cand.tStart - selected[s].tStart);
+      if (dt > 0.5) dt = 1 - dt;
+      if (dt < cfg.minSpacingT) {
+        tooClose = true;
+        break;
+      }
+    }
+    if (tooClose) continue;
+
+    const seedIdx = selected.length === 0 ? cand.idx : selected[0]._seedIdx;
+    const lateralOffset = computeBoostLateralOffset(selected.length, seedIdx, roadHalfWidth, halfWidth);
+
+    selected.push({
+      id: selected.length,
+      _seedIdx: seedIdx,
+      tStart: cand.tStart,
+      tEnd: (cand.tStart + padSpanT) % 1,
+      spanT: padSpanT,
+      length: cfg.length,
+      halfWidth,
+      lateralOffset,
+    });
+  }
+
+  return selected;
+}
+
+/**
+ * Procedural 256x512 arcade boost-pad chevron texture (electric cyan & lime-yellow arrows on navy).
+ * Direction of travel is +V (pointing forward along the spline).
+ */
+function createBoostPadTexture() {
+  const w = 256;
+  const h = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+
+  // Deep translucent-feel navy racing strip base
+  ctx.fillStyle = '#0B2447';
+  ctx.fillRect(0, 0, w, h);
+
+  // Crisp glowing cyan side border rails
+  ctx.fillStyle = '#00E5FF';
+  ctx.fillRect(6, 0, 14, h);
+  ctx.fillRect(w - 20, 0, 14, h);
+
+  // 4 forward-pointing chevron arrows (note Canvas Y=0 is UV V=1 = forward!)
+  const chevCount = 4;
+  const bandH = h / chevCount;
+  for (let i = 0; i < chevCount; i += 1) {
+    const topY = i * bandH + 14;
+    const midY = topY + bandH * 0.42;
+    const botY = topY + bandH * 0.72;
+
+    ctx.beginPath();
+    ctx.moveTo(w * 0.5, topY);
+    ctx.lineTo(w - 34, midY);
+    ctx.lineTo(w - 34, botY);
+    ctx.lineTo(w * 0.5, topY + (botY - midY));
+    ctx.lineTo(34, botY);
+    ctx.lineTo(34, midY);
+    ctx.closePath();
+
+    ctx.fillStyle = i % 2 === 0 ? '#00E5FF' : '#B8FF2E';
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.wrapT = THREE.ClampToEdgeWrapping;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Build all boost pads as ONE merged flat BufferGeometry (1 draw call, zero z-fighting).
+ */
+function buildBoostPadsMesh(boostPads, curve, texture) {
+  if (!boostPads || boostPads.length === 0) return null;
+
+  const slices = 8;
+  const positions = [];
+  const normals = [];
+  const uvs = [];
+  const indices = [];
+  const p = new THREE.Vector3();
+  const pPrev = new THREE.Vector3();
+  const pNext = new THREE.Vector3();
+  const y = 0.036;
+
+  let vertBase = 0;
+  for (let b = 0; b < boostPads.length; b += 1) {
+    const pad = boostPads[b];
+    const hw = pad.halfWidth;
+    const latOff = pad.lateralOffset || 0;
+
+    for (let s = 0; s <= slices; s += 1) {
+      const u = s / slices;
+      const t = (pad.tStart + u * pad.spanT) % 1;
+      const tPrev = (t - 0.001 + 1) % 1;
+      const tNext = (t + 0.001) % 1;
+      curve.getPointAt(t, p);
+      curve.getPointAt(tPrev, pPrev);
+      curve.getPointAt(tNext, pNext);
+
+      const tx = pNext.x - pPrev.x;
+      const tz = pNext.z - pPrev.z;
+      const tLen = Math.hypot(tx, tz) || 1;
+      const lx = -(tz / tLen);
+      const lz = tx / tLen;
+
+      const cx = p.x + lx * latOff;
+      const cz = p.z + lz * latOff;
+
+      // Left vertex (v0) & Right vertex (v1)
+      positions.push(cx - lx * hw, y, cz - lz * hw);
+      positions.push(cx + lx * hw, y, cz + lz * hw);
+      normals.push(0, 1, 0, 0, 1, 0);
+      uvs.push(0, u, 1, u);
+    }
+
+    for (let s = 0; s < slices; s += 1) {
+      const l0 = vertBase + s * 2;
+      const r0 = l0 + 1;
+      const l1 = l0 + 2;
+      const r1 = l0 + 3;
+      // CCW from +Y: (l0, r0, r1) and (l0, r1, l1)
+      indices.push(l0, r0, r1, l0, r1, l1);
+    }
+    vertBase += (slices + 1) * 2;
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.MeshLambertMaterial({
+    map: texture,
+    polygonOffset: true,
+    polygonOffsetFactor: -3,
+    polygonOffsetUnits: -3,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  return mesh;
+}
+
+/**
  * Build the complete 3D track (spline, road ribbon, curbs, start strip, ground plane).
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
+ * @param {{ roadHalfWidth?: number, curbWidth?: number }} [options]
  */
-export function buildTrack(points2D) {
+export function buildTrack(points2D, options = {}) {
+  const roadHalfWidth = options.roadHalfWidth !== undefined ? options.roadHalfWidth : CONFIG.roadHalfWidth;
+  const curbWidth = options.curbWidth !== undefined ? options.curbWidth : CONFIG.curbWidth;
+
   const prepared = prepareTrackPoints(points2D);
   const worldPoints = prepared.worldPoints || normalizePointsToWorld(points2D, CONFIG.trackWorldSize);
   const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
@@ -1002,10 +1553,10 @@ export function buildTrack(points2D) {
     spaced,
     laterals,
     distances,
-    CONFIG.roadHalfWidth,
-    -CONFIG.roadHalfWidth,
+    roadHalfWidth,
+    -roadHalfWidth,
     0.02,
-    18,
+    20,
   );
   const roadMat = new THREE.MeshLambertMaterial({ map: asphaltTex });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
@@ -1015,19 +1566,19 @@ export function buildTrack(points2D) {
     spaced,
     laterals,
     distances,
-    CONFIG.roadHalfWidth + CONFIG.curbWidth,
-    CONFIG.roadHalfWidth,
+    roadHalfWidth + curbWidth,
+    roadHalfWidth,
     0.025,
-    10,
+    12,
   );
   const leftCurbGeo = buildRibbonGeometry(
     spaced,
     laterals,
     distances,
-    -CONFIG.roadHalfWidth,
-    -(CONFIG.roadHalfWidth + CONFIG.curbWidth),
+    -roadHalfWidth,
+    -(roadHalfWidth + curbWidth),
     0.025,
-    10,
+    12,
   );
   const curbsGeo = mergeSimpleGeometries(rightCurbGeo, leftCurbGeo);
   const curbsMat = new THREE.MeshLambertMaterial({ map: curbTex });
@@ -1039,12 +1590,26 @@ export function buildTrack(points2D) {
   startTan.y = 0;
   startTan.normalize();
   const startLat = new THREE.Vector3(-startTan.z, 0, startTan.x).normalize();
-  const startMesh = buildStartStripMesh(startPos, startTan, startLat, startLineTex);
+  const startMesh = buildStartStripMesh(startPos, startTan, startLat, startLineTex, roadHalfWidth);
 
-  // 4. Merged Start/Finish Arch Gate at t = 0 (1 draw call)
-  const archMesh = buildStartArchMesh(startPos, startTan);
+  // 4. Merged Start/Finish Arch Gate at t = 0 (1 draw call) + aligned pillar collider positions
+  const archMesh = buildStartArchMesh(startPos, startTan, roadHalfWidth, curbWidth);
+  const pillarSpanHalf = roadHalfWidth + curbWidth + 0.9;
+  const archPillars = [
+    { x: startPos.x - startLat.x * pillarSpanHalf, z: startPos.z - startLat.z * pillarSpanHalf },
+    { x: startPos.x + startLat.x * pillarSpanHalf, z: startPos.z + startLat.z * pillarSpanHalf },
+  ];
 
-  // 5. Sunlit meadow grass ground plane
+  // 5. Stage 6: Safe straightaway ramps (1 merged draw call, zero seams)
+  const ramps = findSafeRamps(sampleTanX, sampleTanZ, length, roadHalfWidth);
+  const rampsMesh = buildRampsMesh(ramps, curve);
+
+  // 6. Stage 7: Deterministic offset boost strips / speed pads (1 merged draw call, zero z-fighting)
+  const boostPads = findSafeBoostPads(sampleTanX, sampleTanZ, length, roadHalfWidth, ramps);
+  const boostPadTex = boostPads.length > 0 ? createBoostPadTexture() : null;
+  const boostPadsMesh = boostPads.length > 0 ? buildBoostPadsMesh(boostPads, curve, boostPadTex) : null;
+
+  // 7. Sunlit meadow grass ground plane
   const groundGeo = new THREE.PlaneGeometry(CONFIG.groundSize, CONFIG.groundSize);
   groundGeo.rotateX(-Math.PI / 2);
   const groundMat = new THREE.MeshLambertMaterial({ map: grassTex });
@@ -1052,6 +1617,8 @@ export function buildTrack(points2D) {
 
   const group = new THREE.Group();
   group.add(groundMesh, roadMesh, curbsMesh, startMesh, archMesh);
+  if (rampsMesh) group.add(rampsMesh);
+  if (boostPadsMesh) group.add(boostPadsMesh);
 
   function wrapT(t) {
     const wrapped = t % 1;
@@ -1099,22 +1666,17 @@ export function buildTrack(points2D) {
   }
 
   /**
-   * Windowed nearest-point projection onto the closed track centerline around `hintT`.
-   * Writes { t, lateralDist, tanX, tanZ } into caller-supplied `out` with zero allocations.
+   * Internal zero-allocation nearest-point projection over `count` segments starting at `startIdx`.
    */
-  function projectPointNear(x, z, hintT, out) {
-    const wrappedHint = wrapT(hintT);
-    const centerIdx = Math.floor(wrappedHint * segCount) % segCount;
-    const halfWindow = 28;
-
-    let bestIdx = centerIdx;
+  function projectPointRange(x, z, startIdx, count, out) {
+    let bestIdx = ((startIdx % segCount) + segCount) % segCount;
     let bestSegFrac = 0;
     let bestDistSq = Infinity;
     let bestProjX = 0;
     let bestProjZ = 0;
 
-    for (let offset = -halfWindow; offset <= halfWindow; offset += 1) {
-      const i = (centerIdx + offset + segCount) % segCount;
+    for (let step = 0; step < count; step += 1) {
+      const i = (((startIdx + step) % segCount) + segCount) % segCount;
       const j = (i + 1) % segCount;
 
       const ax = sampleX[i];
@@ -1155,6 +1717,89 @@ export function buildTrack(points2D) {
     return out;
   }
 
+  /**
+   * Windowed nearest-point projection onto the closed track centerline around `hintT`.
+   * Writes { t, lateralDist, tanX, tanZ } into caller-supplied `out` with zero allocations.
+   */
+  function projectPointNear(x, z, hintT, out) {
+    const wrappedHint = wrapT(hintT);
+    const centerIdx = Math.floor(wrappedHint * segCount) % segCount;
+    const halfWindow = 28;
+    return projectPointRange(x, z, centerIdx - halfWindow, halfWindow * 2 + 1, out);
+  }
+
+  /**
+   * Global nearest-point projection across the entire closed track loop (zero allocations).
+   * Used when windowed projection reports off-road so driving across grass and rejoining
+   * any section of the road always resolves true surface & track direction without stale `t`.
+   */
+  function projectPointGlobal(x, z, out) {
+    return projectPointRange(x, z, 0, segCount, out);
+  }
+
+  /**
+   * Stage 6: Zero-allocation runtime ramp surface query at spline (t, lateralDist).
+   * Writes { onRamp, rampId, u, height, slope } into caller-supplied `out`.
+   */
+  function sampleRamp(t, lateralDist, out) {
+    out.onRamp = false;
+    out.rampId = -1;
+    out.u = 0;
+    out.height = 0;
+    out.slope = 0;
+    out.halfWidth = 0;
+    out.latCenter = 0;
+
+    const wt = wrapT(t);
+    for (let i = 0; i < ramps.length; i += 1) {
+      const ramp = ramps[i];
+      const latCenter = ramp.lateralOffset || 0;
+      if (Math.abs(lateralDist - latCenter) > ramp.halfWidth) continue;
+      let dt = wt - ramp.tStart;
+      if (dt < -0.5) dt += 1;
+      else if (dt > 0.5) dt -= 1;
+      if (dt >= 0 && dt <= ramp.spanT) {
+        const u = dt / Math.max(1e-5, ramp.spanT);
+        out.onRamp = true;
+        out.rampId = ramp.id;
+        out.u = u;
+        out.height = evaluateRampHeight(u, ramp.height);
+        out.slope = evaluateRampSlope(u, ramp.height, ramp.length);
+        out.halfWidth = ramp.halfWidth;
+        out.latCenter = latCenter;
+        return out;
+      }
+    }
+    return out;
+  }
+
+  /**
+   * Stage 7: Zero-allocation runtime boost pad query at spline (t, lateralDist).
+   * Writes { onBoost, padId, u } into caller-supplied `out`.
+   */
+  function sampleBoostPad(t, lateralDist, out) {
+    out.onBoost = false;
+    out.padId = -1;
+    out.u = 0;
+
+    const wt = wrapT(t);
+    for (let i = 0; i < boostPads.length; i += 1) {
+      const pad = boostPads[i];
+      const latCenter = pad.lateralOffset || 0;
+      if (Math.abs(lateralDist - latCenter) > pad.halfWidth) continue;
+      let dt = wt - pad.tStart;
+      if (dt < -0.5) dt += 1;
+      else if (dt > 0.5) dt -= 1;
+      if (dt >= 0 && dt <= pad.spanT) {
+        out.onBoost = true;
+        out.padId = pad.id;
+        out.u = dt / Math.max(1e-5, pad.spanT);
+        return out;
+      }
+    }
+    return out;
+  }
+
   function dispose() {
     roadGeo.dispose();
     roadMat.dispose();
@@ -1171,6 +1816,19 @@ export function buildTrack(points2D) {
     archMesh.geometry.dispose();
     archMesh.material.dispose();
 
+    if (rampsMesh) {
+      rampsMesh.geometry.dispose();
+      rampsMesh.material.dispose();
+    }
+
+    if (boostPadsMesh) {
+      boostPadsMesh.geometry.dispose();
+      boostPadsMesh.material.dispose();
+    }
+    if (boostPadTex) {
+      boostPadTex.dispose();
+    }
+
     groundGeo.dispose();
     groundMat.dispose();
     grassTex.dispose();
@@ -1179,12 +1837,20 @@ export function buildTrack(points2D) {
   return {
     curve,
     length,
+    roadHalfWidth,
+    curbWidth,
+    archPillars,
+    ramps,
+    boostPads,
     spacedPoints: spaced,
     group,
     getPointAt,
     getTangentAt,
     getLateralAt,
     projectPointNear,
+    projectPointGlobal,
+    sampleRamp,
+    sampleBoostPad,
     dispose,
   };
 }

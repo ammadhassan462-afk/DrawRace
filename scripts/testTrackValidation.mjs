@@ -1,7 +1,16 @@
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CONFIG } from '../src/config.js';
-import { prepareTrackPoints, validateTrackGeometry } from '../src/trackBuilder.js';
+import {
+  computeBoostLateralOffset,
+  computeRampLateralOffset,
+  evaluateRampHeight,
+  evaluateRampSlope,
+  findSafeBoostPads,
+  findSafeRamps,
+  prepareTrackPoints,
+  validateTrackGeometry,
+} from '../src/trackBuilder.js';
 import { createPlayerState, stepPlayerPhysics } from '../src/playerPhysics.js';
 
 let passed = 0;
@@ -195,5 +204,142 @@ runTest('10. Creative asymmetric track with tight inner bend -> repaired, accept
   assert.ok(s.speed > 18, `Player car should accelerate normally, got ${s.speed}`);
 });
 
-console.log(`\n${passed} / 10 creative track tests passed.`);
+// 11. Stage 4: Wider default road width, curb clearance, and arch pillar alignment
+runTest('11. Stage 4 wider road (33.0u asphalt / 37.6u total) stays fold-free & arch pillars stay outside curbs', () => {
+  assert.ok(CONFIG.roadHalfWidth >= 16.0, `Expected widened roadHalfWidth >= 16.0, got ${CONFIG.roadHalfWidth}`);
+  const totalAsphalt = CONFIG.roadHalfWidth * 2;
+  const totalWithCurbs = (CONFIG.roadHalfWidth + CONFIG.curbWidth) * 2;
+  assert.ok(totalAsphalt >= 32.0, `Expected total asphalt width >= 32.0, got ${totalAsphalt}`);
+  assert.ok(totalWithCurbs > totalAsphalt, 'Curbs must sit cleanly outside asphalt');
+
+  // Verify arch pillar span sits strictly outside asphalt + curb edge (never inside playable road)
+  const pillarSpanHalf = CONFIG.roadHalfWidth + CONFIG.curbWidth + 0.9;
+  assert.ok(
+    pillarSpanHalf - CONFIG.collision.pillarRadius >= CONFIG.roadHalfWidth,
+    `Arch pillar collider (${pillarSpanHalf - CONFIG.collision.pillarRadius}) must not intrude on asphalt (${CONFIG.roadHalfWidth})`,
+  );
+
+  // Verify both standard oval and tight S-curve build cleanly at the wider width
+  const ovalRes = prepareTrackPoints(standardOval);
+  assert.equal(ovalRes.ok, true, ovalRes.reason);
+  assertRibbonClean(ovalRes.worldPoints);
+
+  const sRes = prepareTrackPoints(tightSCurve);
+  assert.equal(sRes.ok, true, sRes.reason);
+  assertRibbonClean(sRes.worldPoints);
+});
+
+// 12. Stage 6: Safe ramp placement on drawn tracks (0.45 width, deterministic Left/Right/Center offsets, inside road margins)
+runTest('12. Stage 6 safe ramp placement uses 0.45 width, deterministic non-center offsets & stays within road margins', () => {
+  assert.equal(CONFIG.ramps.widthFraction, 0.45, `Expected widthFraction 0.45, got ${CONFIG.ramps.widthFraction}`);
+
+  // Verify Left / Right / Center deterministic pattern coverage
+  const hw = CONFIG.roadHalfWidth * CONFIG.ramps.widthFraction;
+  const off0 = computeRampLateralOffset(0, 10, CONFIG.roadHalfWidth, hw);
+  const off1 = computeRampLateralOffset(1, 10, CONFIG.roadHalfWidth, hw);
+  const off2 = computeRampLateralOffset(2, 10, CONFIG.roadHalfWidth, hw);
+  assert.ok(off0 < -2.0 && off1 > 2.0 && off2 === 0, `Expected Left/Right/Center slots, got ${off0.toFixed(2)}, ${off1.toFixed(2)}, ${off2.toFixed(2)}`);
+
+  for (const pts of [standardOval, wideIrregular, tightSCurve]) {
+    const res = prepareTrackPoints(pts);
+    assert.equal(res.ok, true, res.reason);
+    const curve = new THREE.CatmullRomCurve3(res.worldPoints, true, 'catmullrom', 0.5);
+    const segCount = CONFIG.trackSamples;
+    const spaced = curve.getSpacedPoints(segCount);
+    const tanX = new Float32Array(segCount);
+    const tanZ = new Float32Array(segCount);
+    for (let i = 0; i < segCount; i += 1) {
+      const prev = spaced[(i - 1 + segCount) % segCount];
+      const next = spaced[(i + 1) % segCount];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      tanX[i] = tx / len;
+      tanZ[i] = tz / len;
+    }
+
+    const ramps = findSafeRamps(tanX, tanZ, curve.getLength(), CONFIG.roadHalfWidth);
+    const rampsRepeat = findSafeRamps(tanX, tanZ, curve.getLength(), CONFIG.roadHalfWidth);
+    assert.ok(ramps.length >= 1 && ramps.length <= CONFIG.ramps.maxCount, `Expected 1..${CONFIG.ramps.maxCount} ramps, got ${ramps.length}`);
+    assert.equal(ramps.length, rampsRepeat.length, 'Ramp placement must be deterministic');
+
+    // Verify ramps are not all centered
+    assert.ok(ramps.some((r) => Math.abs(r.lateralOffset) > 2.0), 'At least one ramp must be offset away from centerline');
+    if (ramps.length >= 2) {
+      assert.ok(ramps[0].lateralOffset * ramps[1].lateralOffset < 0, 'Two ramps on a track should alternate Left & Right sides');
+    }
+
+    for (let idx = 0; idx < ramps.length; idx += 1) {
+      const r = ramps[idx];
+      assert.equal(r.tStart, rampsRepeat[idx].tStart, 'Ramp tStart must be deterministic');
+      assert.equal(r.lateralOffset, rampsRepeat[idx].lateralOffset, 'Ramp lateralOffset must be deterministic');
+      assert.ok(r.tStart >= CONFIG.ramps.minStartClearT && r.tStart <= 1 - CONFIG.ramps.minStartClearT, `Ramp too close to t=0 arch: tStart=${r.tStart.toFixed(3)}`);
+      // Full ramp width + lateral offset must remain strictly inside playable road edge minus safety margin
+      assert.ok(
+        Math.abs(r.lateralOffset) + r.halfWidth <= CONFIG.roadHalfWidth - CONFIG.ramps.edgeMargin + 1e-6,
+        `Ramp edge (${(Math.abs(r.lateralOffset) + r.halfWidth).toFixed(2)}) exceeded safe road margin (${CONFIG.roadHalfWidth - CONFIG.ramps.edgeMargin})`,
+      );
+      assert.equal(evaluateRampHeight(0, r.height), 0, 'Ramp entry must be flush with road');
+      assert.equal(evaluateRampHeight(1, r.height), r.height, 'Ramp lip must reach configured height');
+      assert.equal(evaluateRampSlope(0, r.height, r.length), 0, 'Ramp entry slope must be 0 (no sharp snag)');
+      assert.ok(evaluateRampSlope(1, r.height, r.length) > 0.1, 'Ramp lip slope must launch upward');
+    }
+  }
+});
+
+// 13. Stage 7: Deterministic boost pad placement (inside road margins, non-overlapping ramps, offset variety)
+runTest('13. Stage 7 boost pad placement is deterministic, inside road margins, offset & clear of ramps', () => {
+  const hw = CONFIG.roadHalfWidth * CONFIG.boostPads.widthFraction;
+  const b0 = computeBoostLateralOffset(0, 10, CONFIG.roadHalfWidth, hw);
+  const b1 = computeBoostLateralOffset(1, 10, CONFIG.roadHalfWidth, hw);
+  const b2 = computeBoostLateralOffset(2, 10, CONFIG.roadHalfWidth, hw);
+  assert.ok(b0 > 2.0 && b1 < -2.0 && b2 === 0, `Expected Right/Left/Center boost slots, got ${b0.toFixed(2)}, ${b1.toFixed(2)}, ${b2.toFixed(2)}`);
+
+  for (const pts of [standardOval, wideIrregular, tightSCurve]) {
+    const res = prepareTrackPoints(pts);
+    assert.equal(res.ok, true, res.reason);
+    const curve = new THREE.CatmullRomCurve3(res.worldPoints, true, 'catmullrom', 0.5);
+    const segCount = CONFIG.trackSamples;
+    const spaced = curve.getSpacedPoints(segCount);
+    const tanX = new Float32Array(segCount);
+    const tanZ = new Float32Array(segCount);
+    for (let i = 0; i < segCount; i += 1) {
+      const prev = spaced[(i - 1 + segCount) % segCount];
+      const next = spaced[(i + 1) % segCount];
+      const tx = next.x - prev.x;
+      const tz = next.z - prev.z;
+      const len = Math.hypot(tx, tz) || 1;
+      tanX[i] = tx / len;
+      tanZ[i] = tz / len;
+    }
+
+    const totalLen = curve.getLength();
+    const ramps = findSafeRamps(tanX, tanZ, totalLen, CONFIG.roadHalfWidth);
+    const pads = findSafeBoostPads(tanX, tanZ, totalLen, CONFIG.roadHalfWidth, ramps);
+    const padsRepeat = findSafeBoostPads(tanX, tanZ, totalLen, CONFIG.roadHalfWidth, ramps);
+
+    assert.ok(pads.length >= 1 && pads.length <= CONFIG.boostPads.maxCount, `Expected 1..${CONFIG.boostPads.maxCount} boost pads, got ${pads.length}`);
+    assert.equal(pads.length, padsRepeat.length, 'Boost pad placement must be deterministic');
+    assert.ok(pads.some((p) => Math.abs(p.lateralOffset) > 2.0), 'Boost pads should provide off-center racing-line choices');
+
+    for (let i = 0; i < pads.length; i += 1) {
+      const p = pads[i];
+      assert.equal(p.tStart, padsRepeat[i].tStart, 'Boost pad tStart must be deterministic');
+      assert.equal(p.lateralOffset, padsRepeat[i].lateralOffset, 'Boost pad lateralOffset must be deterministic');
+      assert.ok(
+        Math.abs(p.lateralOffset) + p.halfWidth <= CONFIG.roadHalfWidth - CONFIG.boostPads.edgeMargin + 1e-6,
+        `Boost pad exceeded safe road margin: ${(Math.abs(p.lateralOffset) + p.halfWidth).toFixed(2)}`,
+      );
+      // Must not overlap any ramp
+      for (const r of ramps) {
+        let rel = p.tStart - r.tStart;
+        if (rel < -0.5) rel += 1;
+        else if (rel > 0.5) rel -= 1;
+        assert.ok(rel <= -p.spanT || rel >= r.spanT, `Boost pad ${p.id} overlapped ramp ${r.id}`);
+      }
+    }
+  }
+});
+
+console.log(`\n${passed} / 13 creative track tests passed.`);
 

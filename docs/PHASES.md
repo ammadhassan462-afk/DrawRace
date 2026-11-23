@@ -12,6 +12,13 @@
 | 3.6 | Arcade physics research & audit (`docs/PHYSICS_RESEARCH.md`) | ☑ |
 | 3.7 | Physics Foundation — Stage 1 (yaw inertia, progressive brake, aero drag, test harness, dev tuning panel) | ☑ |
 | 3.8 | Physics Stage 2 — Lateral grip budget, progressive slip, countersteering & subtle visual slip | ☑ |
+| 3.9 | Physics Stage 3 — Longitudinal/lateral weight transfer, critically-damped suspension & visual body pitch/roll/heave | ☑ |
+| 3.10 | Physics Stage 4 — Surface interaction, tiered collision feedback & sparks, tire/slip feedback & wider arcade road (`33.0`u) | ☑ |
+| 3.11 | Physics Stage 5 — Driving feel & arcade responsiveness (trail-brake overlap, corner momentum flow, chase apex look-lead & tighter follow) | ☑ |
+| 3.12 | Physics Stage 6 — Ramps, airborne physics, limited air control, landing response & vertical camera tracking | ☑ |
+| 3.13 | Physics Stage 7 — Boost paths & speed pads (deterministic offset chevron strips, bounded boost physics, AI boost & FOV feedback) | ☑ |
+| 3.14 | Physics Stage 7.5 — Dynamic camera feel & motion refinement (bounded accel/brake/high-speed/corner/drift offsets & lean) | ☑ |
+| 3.15 | Physics Stage 7.6 — Closer chase framing & smooth front-facing reverse orbit camera | ☑ |
 | 4 | Polish, `.glb` car & scenery assets, audio | ☐ |
 | 5 | Capacitor Android packaging | ☐ |
 

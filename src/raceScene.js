@@ -4,7 +4,16 @@ import { buildTrack } from './trackBuilder.js';
 import { buildCarMesh } from './carMesh.js';
 import { BotPool } from './bots.js';
 import { CameraRig } from './cameraRig.js';
-import { createPlayerState, stepPlayerPhysics } from './playerPhysics.js';
+import {
+  classifyImpactTier,
+  computeLandingShake,
+  createPlayerState,
+  resetAirborneState,
+  resetBoostState,
+  resetRecoveryState,
+  resolveCircleCollision,
+  stepPlayerPhysics,
+} from './playerPhysics.js';
 import { createDevTuningPanel } from './devTuningPanel.js';
 
 // Module-scope pre-allocated scratch objects — zero allocations inside requestAnimationFrame
@@ -13,6 +22,19 @@ const _spawnTan = new THREE.Vector3();
 const _mapPos = new THREE.Vector3();
 const _projScratch = { t: 0, lateralDist: 0, tanX: 0, tanZ: -1 };
 const _frameInput = { accel: false, brake: false, steer: 0 };
+const _colInfo = {
+  severity: 0,
+  closingSpeed: 0,
+  tier: 'none',
+  contactX: 0,
+  contactZ: 0,
+  nx: 0,
+  nz: 0,
+};
+const _landShake = { amp: 0, duration: 0 };
+
+const MAX_SKID_QUADS = 140; // Fixed-size ring buffer: 1 draw call, zero per-frame allocations
+const MAX_SPARKS = 48;      // Fixed-size spark pool: 0 draw calls when idle, 1 when active
 
 function wrapT(progress) {
   const m = progress % 1;
@@ -79,6 +101,8 @@ export class RaceScene {
     this._lastDisplayedRank = -1;
     this._lastCountdownStep = null;
     this._lastWrongWay = false;
+    this._recoveryBannerTimer = 0;
+    this._lastRecoveryVisible = false;
     this._lastVisLeft = false;
     this._lastVisRight = false;
     this._lastVisAccel = false;
@@ -96,6 +120,9 @@ export class RaceScene {
     this._goBannerTimer = 0;
     this._raceElapsed = 0;
     this._collisionCooldown = 0;
+    this._boostLinesEl = document.getElementById('boost-speed-lines');
+    this._boostVisualAlpha = 0;
+    this._boostVisualClock = 0;
 
     // Free-roam player state
     this.player = createPlayerState();
@@ -147,9 +174,33 @@ export class RaceScene {
     // 5. Shared vertex-colored car material + merged 1-draw-call player & 4 bot cars
     this.sharedCarMat = new THREE.MeshLambertMaterial({ vertexColors: true });
     this.playerCarMesh = buildCarMesh(CONFIG.world.playerCarColor, this.sharedCarMat);
+    this.playerCarMesh.rotation.order = 'YXZ';
     this.scene.add(this.playerCarMesh);
 
     this.botPool = new BotPool(this.scene, this.sharedCarMat);
+
+    // 5b. Stage 4: Physics-driven 1-draw-call tire skid/turf mark ring buffer (zero runtime allocations)
+    this._skidMesh = null;
+    this._skidPositions = null;
+    this._skidColors = null;
+    this._skidHead = 0;
+    this._skidActive = false;
+    this._prevWheelLX = 0;
+    this._prevWheelLZ = 0;
+    this._prevWheelRX = 0;
+    this._prevWheelRZ = 0;
+    this._initSkidMarks();
+
+    // 5c. Stage 4: Pre-allocated 1-draw-call collision spark pool (0 draw calls when idle)
+    this._sparkPoints = null;
+    this._sparkPos = null;
+    this._sparkCol = null;
+    this._sparkVel = null;
+    this._sparkLife = null;
+    this._sparkMaxLife = null;
+    this._sparkCursor = 0;
+    this._sparkSeed = 9187;
+    this._initImpactSparks();
 
     // Pre-allocated ranking array (5 racers; sorted in-place each frame, zero allocations)
     this._rankEntries = [{ isPlayer: true, ref: this.player }];
@@ -310,14 +361,29 @@ export class RaceScene {
     this.player.brakeHoldTime = 0;
     this.player.slideFactor = 0;
     this.player.visualSlipYaw = 0;
+    this.player.weightLong = 0;
+    this.player.weightLat = 0;
+    this.player.bodyPitch = 0;
+    this.player.bodyPitchVel = 0;
+    this.player.bodyRoll = 0;
+    this.player.bodyRollVel = 0;
+    this.player.bodyHeave = 0;
+    resetAirborneState(this.player);
+    resetBoostState(this.player);
+    resetRecoveryState(this.player);
     this.player.t = startT;
     this.player.lateralDist = 0;
     this.player.offRoadFactor = 0;
+    this.player.surfaceBlend = 0;
+    this.player.surfaceType = 'asphalt';
     this.player.isOffRoad = false;
     this.player.isReversing = false;
     this.player.isWrongWay = false;
     this.player.progress = startProgress;
 
+    this._clearSkidMarks();
+    this._clearImpactSparks();
+    this._resetBoostVisual();
     this._clearAllInputs();
 
     this.botPool.reset(this.track, Date.now());
@@ -353,6 +419,11 @@ export class RaceScene {
     if (this._lastWrongWay) {
       this._lastWrongWay = false;
       if (this.callbacks.onWrongWayChange) this.callbacks.onWrongWayChange(false);
+    }
+    this._recoveryBannerTimer = 0;
+    if (this._lastRecoveryVisible) {
+      this._lastRecoveryVisible = false;
+      if (this.callbacks.onRecoveryChange) this.callbacks.onRecoveryChange(false);
     }
 
     if (this.callbacks.onCameraModeChange) {
@@ -522,41 +593,485 @@ export class RaceScene {
   }
 
   /**
-   * World-space proximity check between the free-roam player car and spline-locked bots.
+   * Stage 4: Pre-allocate fixed-size 1-draw-call tire skid/turf mark ring buffer.
+   * Zero per-frame heap allocations; only renders when genuine tire slip occurs.
    */
-  _checkPlayerBotCollisions(dt) {
-    if (this._collisionCooldown > 0) {
-      this._collisionCooldown -= dt;
+  _initSkidMarks() {
+    const vertCount = MAX_SKID_QUADS * 4;
+    const positions = new Float32Array(vertCount * 3);
+    const colors = new Float32Array(vertCount * 3);
+    const indices = new Uint16Array(MAX_SKID_QUADS * 6);
+
+    for (let i = 0; i < MAX_SKID_QUADS; i += 1) {
+      const v = i * 4;
+      const idx = i * 6;
+      indices[idx] = v;
+      indices[idx + 1] = v + 2;
+      indices[idx + 2] = v + 1;
+      indices[idx + 3] = v + 1;
+      indices[idx + 4] = v + 2;
+      indices[idx + 5] = v + 3;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    const colAttr = new THREE.BufferAttribute(colors, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    colAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('color', colAttr);
+    geo.setIndex(new THREE.BufferAttribute(indices, 1));
+
+    const mat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -3,
+      polygonOffsetUnits: -3,
+    });
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.frustumCulled = false;
+    mesh.castShadow = false;
+    mesh.receiveShadow = false;
+    this.scene.add(mesh);
+
+    this._skidMesh = mesh;
+    this._skidPositions = positions;
+    this._skidColors = colors;
+    this._skidHead = 0;
+    this._skidActive = false;
+  }
+
+  _clearSkidMarks() {
+    if (!this._skidMesh || !this._skidPositions) return;
+    this._skidPositions.fill(0);
+    this._skidMesh.geometry.attributes.position.needsUpdate = true;
+    this._skidHead = 0;
+    this._skidActive = false;
+  }
+
+  _emitSkidQuad(x0, z0, x1, z1, rx, rz, halfWidth, r, g, b) {
+    const base = this._skidHead * 12;
+    const pos = this._skidPositions;
+    const col = this._skidColors;
+    const y = 0.048;
+
+    const hx = rx * halfWidth;
+    const hz = rz * halfWidth;
+
+    pos[base] = x0 - hx;
+    pos[base + 1] = y;
+    pos[base + 2] = z0 - hz;
+    pos[base + 3] = x0 + hx;
+    pos[base + 4] = y;
+    pos[base + 5] = z0 + hz;
+    pos[base + 6] = x1 - hx;
+    pos[base + 7] = y;
+    pos[base + 8] = z1 - hz;
+    pos[base + 9] = x1 + hx;
+    pos[base + 10] = y;
+    pos[base + 11] = z1 + hz;
+
+    for (let k = 0; k < 12; k += 3) {
+      col[base + k] = r;
+      col[base + k + 1] = g;
+      col[base + k + 2] = b;
+    }
+
+    this._skidHead = (this._skidHead + 1) % MAX_SKID_QUADS;
+  }
+
+  /**
+   * Emit physics-accurate rear tire skid/turf marks ONLY during genuine traction loss.
+   */
+  _updateSkidMarks() {
+    if (!this._skidMesh) return;
+    const p = this.player;
+    const absSpeed = Math.abs(p.speed);
+    const isGenuineSlide = !p.isAirborne && !p.onRamp && p.slideFactor > 0.22 && absSpeed > 8;
+
+    if (!isGenuineSlide) {
+      this._skidActive = false;
       return;
     }
 
-    const { radius, speedPenaltyFactor, pushImpulse, shakeAmp, shakeDuration, cooldown } =
-      CONFIG.collision;
-    const radSq = radius * radius;
-    const bots = this.botPool.bots;
+    const visYaw = p.yaw + p.visualSlipYaw;
+    const fx = -Math.sin(visYaw);
+    const fz = -Math.cos(visYaw);
+    const rx = Math.cos(visYaw);
+    const rz = -Math.sin(visYaw);
 
+    // Rear wheel contact points (matches carMesh.js rear wheels at z=+1.28, x=+-1.02)
+    const rearX = p.x - fx * 1.28;
+    const rearZ = p.z - fz * 1.28;
+    const wlX = rearX - rx * 0.96;
+    const wlZ = rearZ - rz * 0.96;
+    const wrX = rearX + rx * 0.96;
+    const wrZ = rearZ + rz * 0.96;
+
+    if (!this._skidActive) {
+      this._prevWheelLX = wlX;
+      this._prevWheelLZ = wlZ;
+      this._prevWheelRX = wrX;
+      this._prevWheelRZ = wrZ;
+      this._skidActive = true;
+      return;
+    }
+
+    const dSq = (wlX - this._prevWheelLX) ** 2 + (wlZ - this._prevWheelLZ) ** 2;
+    if (dSq < 0.72) return; // Distance-gated so trail density is frame-rate independent
+
+    // Guard against huge teleport jumps
+    if (dSq > 36) {
+      this._prevWheelLX = wlX;
+      this._prevWheelLZ = wlZ;
+      this._prevWheelRX = wrX;
+      this._prevWheelRZ = wrZ;
+      return;
+    }
+
+    // Surface-accurate mark color & slip-scaled width
+    const isGrass = p.surfaceType === 'grass';
+    const r = isGrass ? 0.26 : 0.08;
+    const g = isGrass ? 0.22 : 0.09;
+    const b = isGrass ? 0.12 : 0.11;
+    const halfW = 0.14 + 0.08 * Math.min(1, (p.slideFactor - 0.22) / 0.78);
+
+    this._emitSkidQuad(this._prevWheelLX, this._prevWheelLZ, wlX, wlZ, rx, rz, halfW, r, g, b);
+    this._emitSkidQuad(this._prevWheelRX, this._prevWheelRZ, wrX, wrZ, rx, rz, halfW, r, g, b);
+
+    this._prevWheelLX = wlX;
+    this._prevWheelLZ = wlZ;
+    this._prevWheelRX = wrX;
+    this._prevWheelRZ = wrZ;
+
+    this._skidMesh.geometry.attributes.position.needsUpdate = true;
+    this._skidMesh.geometry.attributes.color.needsUpdate = true;
+  }
+
+  /**
+   * Stage 4: Pre-allocated fixed-size impact spark pool (0 draw calls when idle, 1 when active).
+   * Zero per-frame heap allocations; brief bright arcade sparks scaled by collision tier.
+   */
+  _initImpactSparks() {
+    const positions = new Float32Array(MAX_SPARKS * 3);
+    const colors = new Float32Array(MAX_SPARKS * 3);
+    const velocities = new Float32Array(MAX_SPARKS * 3);
+    const life = new Float32Array(MAX_SPARKS);
+    const maxLife = new Float32Array(MAX_SPARKS);
+
+    // Park inactive particles far below ground
+    for (let i = 0; i < MAX_SPARKS; i += 1) {
+      positions[i * 3 + 1] = -999;
+    }
+
+    const geo = new THREE.BufferGeometry();
+    const posAttr = new THREE.BufferAttribute(positions, 3);
+    const colAttr = new THREE.BufferAttribute(colors, 3);
+    posAttr.setUsage(THREE.DynamicDrawUsage);
+    colAttr.setUsage(THREE.DynamicDrawUsage);
+    geo.setAttribute('position', posAttr);
+    geo.setAttribute('color', colAttr);
+
+    const mat = new THREE.PointsMaterial({
+      size: 0.42,
+      sizeAttenuation: true,
+      vertexColors: true,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+    });
+
+    const points = new THREE.Points(geo, mat);
+    points.frustumCulled = false;
+    points.visible = false;
+    this.scene.add(points);
+
+    this._sparkPoints = points;
+    this._sparkPos = positions;
+    this._sparkCol = colors;
+    this._sparkVel = velocities;
+    this._sparkLife = life;
+    this._sparkMaxLife = maxLife;
+    this._sparkCursor = 0;
+  }
+
+  _clearImpactSparks() {
+    if (!this._sparkPoints) return;
+    this._sparkLife.fill(0);
+    for (let i = 0; i < MAX_SPARKS; i += 1) {
+      this._sparkPos[i * 3 + 1] = -999;
+    }
+    this._sparkPoints.geometry.attributes.position.needsUpdate = true;
+    this._sparkPoints.visible = false;
+  }
+
+  _nextSparkRand() {
+    this._sparkSeed = (this._sparkSeed * 16807) % 2147483647;
+    return (this._sparkSeed - 1) / 2147483646;
+  }
+
+  /**
+   * Emit a controlled burst of arcade collision sparks scaled to impact tier.
+   * @param {number} cx
+   * @param {number} cz
+   * @param {number} nx
+   * @param {number} nz
+   * @param {'light' | 'medium' | 'heavy'} tier
+   */
+  _spawnImpactSparks(cx, cz, nx, nz, tier) {
+    if (!this._sparkPoints) return;
+    const count = tier === 'heavy' ? 22 : tier === 'medium' ? 10 : 3;
+    const baseSpeed = tier === 'heavy' ? 15.0 : tier === 'medium' ? 10.5 : 6.0;
+    const baseLife = tier === 'heavy' ? 0.36 : tier === 'medium' ? 0.25 : 0.16;
+
+    // Tangent perpendicular to contact normal
+    const tx = -nz;
+    const tz = nx;
+
+    for (let k = 0; k < count; k += 1) {
+      const idx = this._sparkCursor;
+      this._sparkCursor = (this._sparkCursor + 1) % MAX_SPARKS;
+
+      const r1 = this._nextSparkRand();
+      const r2 = this._nextSparkRand();
+      const r3 = this._nextSparkRand();
+
+      const p3 = idx * 3;
+      this._sparkPos[p3] = cx + (r1 - 0.5) * 0.4;
+      this._sparkPos[p3 + 1] = 0.55 + r2 * 0.45;
+      this._sparkPos[p3 + 2] = cz + (r3 - 0.5) * 0.4;
+
+      const tanSpread = (r1 - 0.5) * 2.2;
+      const normBoost = 0.45 + r2 * 0.9;
+      const spd = baseSpeed * (0.65 + r3 * 0.7);
+      this._sparkVel[p3] = (nx * normBoost + tx * tanSpread) * spd;
+      this._sparkVel[p3 + 1] = (3.2 + r2 * 5.8) * (tier === 'heavy' ? 1.25 : 0.9);
+      this._sparkVel[p3 + 2] = (nz * normBoost + tz * tanSpread) * spd;
+
+      // White-hot core on heavy hits, bright gold/orange on medium & light
+      const isCore = tier === 'heavy' && k < 7;
+      this._sparkCol[p3] = 1.0;
+      this._sparkCol[p3 + 1] = isCore ? 0.98 : 0.58 + r2 * 0.35;
+      this._sparkCol[p3 + 2] = isCore ? 0.85 : 0.12 + r3 * 0.18;
+
+      const lifetime = baseLife * (0.7 + r3 * 0.6);
+      this._sparkLife[idx] = lifetime;
+      this._sparkMaxLife[idx] = lifetime;
+    }
+
+    this._sparkPoints.visible = true;
+    this._sparkPoints.geometry.attributes.position.needsUpdate = true;
+    this._sparkPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
+  /**
+   * Stage 7: Restrained cyan-lime activation glint behind the rear bumper when a boost pad fires.
+   * Reuses the pre-allocated spark pool (0 extra draw calls, 0 allocations).
+   */
+  _spawnBoostBurst() {
+    if (!this._sparkPoints) return;
+    const p = this.player;
+    const fx = -Math.sin(p.yaw);
+    const fz = -Math.cos(p.yaw);
+    const rx = Math.cos(p.yaw);
+    const rz = -Math.sin(p.yaw);
+    const rearX = p.x - fx * 2.1;
+    const rearZ = p.z - fz * 2.1;
+
+    for (let k = 0; k < 8; k += 1) {
+      const idx = this._sparkCursor;
+      this._sparkCursor = (this._sparkCursor + 1) % MAX_SPARKS;
+      const r1 = this._nextSparkRand();
+      const r2 = this._nextSparkRand();
+      const p3 = idx * 3;
+      const side = (r1 - 0.5) * 1.4;
+      this._sparkPos[p3] = rearX + rx * side;
+      this._sparkPos[p3 + 1] = 0.35 + r2 * 0.35;
+      this._sparkPos[p3 + 2] = rearZ + rz * side;
+
+      const backSpd = 6 + r2 * 6;
+      this._sparkVel[p3] = -fx * backSpd + rx * side * 2.0;
+      this._sparkVel[p3 + 1] = 1.4 + r1 * 2.2;
+      this._sparkVel[p3 + 2] = -fz * backSpd + rz * side * 2.0;
+
+      // Electric cyan / lime-yellow arcade boost tint
+      const isCyan = k % 2 === 0;
+      this._sparkCol[p3] = isCyan ? 0.05 : 0.72;
+      this._sparkCol[p3 + 1] = isCyan ? 0.92 : 1.0;
+      this._sparkCol[p3 + 2] = isCyan ? 1.0 : 0.22;
+
+      const life = 0.22 + r2 * 0.14;
+      this._sparkLife[idx] = life;
+      this._sparkMaxLife[idx] = life;
+    }
+
+    this._sparkPoints.visible = true;
+    this._sparkPoints.geometry.attributes.position.needsUpdate = true;
+    this._sparkPoints.geometry.attributes.color.needsUpdate = true;
+  }
+
+  _resetBoostVisual() {
+    this._boostVisualAlpha = 0;
+    this._boostVisualClock = 0;
+    if (this._boostLinesEl) {
+      this._boostLinesEl.style.opacity = '0';
+      this._boostLinesEl.style.transform = 'scale(1.04)';
+    }
+  }
+
+  /**
+   * Stage 7: Smooth, frame-rate-independent fade-in/fade-out of peripheral speed streaks
+   * strictly while boost is active (0 DOM writes when idle).
+   */
+  _updateBoostVisual(dt) {
+    if (!this._boostLinesEl) return;
+    const isBoostActive = this.phase === 'RACE' && this.player.boostTimer > 0 && !this.player.isReversing;
+    const speedNorm = Math.min(1, Math.max(0, this.player.speed / (CONFIG.maxSpeed + CONFIG.player.boostSpeedBonus)));
+    const targetAlpha = isBoostActive ? 0.16 + 0.30 * speedNorm : 0;
+
+    if (targetAlpha === 0 && this._boostVisualAlpha <= 0.002) {
+      if (this._boostVisualAlpha !== 0) {
+        this._boostVisualAlpha = 0;
+        this._boostLinesEl.style.opacity = '0';
+      }
+      return;
+    }
+
+    const rate = targetAlpha > this._boostVisualAlpha ? 9.5 : 5.0;
+    this._boostVisualAlpha += (targetAlpha - this._boostVisualAlpha) * (1 - Math.exp(-rate * dt));
+    if (targetAlpha === 0 && this._boostVisualAlpha < 0.004) {
+      this._boostVisualAlpha = 0;
+    }
+
+    this._boostVisualClock += dt * 7.5;
+    const pulse = 1.0 + 0.025 * Math.sin(this._boostVisualClock);
+    const scale = 1.05 - 0.04 * (this._boostVisualAlpha / 0.46) * pulse;
+    this._boostLinesEl.style.opacity = this._boostVisualAlpha.toFixed(3);
+    this._boostLinesEl.style.transform = `scale(${scale.toFixed(4)})`;
+  }
+
+  _updateImpactSparks(dt) {
+    if (!this._sparkPoints || !this._sparkPoints.visible) return;
+    let aliveCount = 0;
+    const gravity = 24.0;
+
+    for (let i = 0; i < MAX_SPARKS; i += 1) {
+      let rem = this._sparkLife[i];
+      if (rem <= 0) continue;
+
+      rem -= dt;
+      const p3 = i * 3;
+      if (rem <= 0) {
+        this._sparkLife[i] = 0;
+        this._sparkPos[p3 + 1] = -999;
+        continue;
+      }
+
+      aliveCount += 1;
+      this._sparkLife[i] = rem;
+      this._sparkVel[p3 + 1] -= gravity * dt;
+      this._sparkPos[p3] += this._sparkVel[p3] * dt;
+      this._sparkPos[p3 + 1] = Math.max(0.06, this._sparkPos[p3 + 1] + this._sparkVel[p3 + 1] * dt);
+      this._sparkPos[p3 + 2] += this._sparkVel[p3 + 2] * dt;
+
+      // Smoothly dim color as particle ages
+      const fade = rem / Math.max(0.01, this._sparkMaxLife[i]);
+      this._sparkCol[p3] = fade;
+      this._sparkCol[p3 + 1] *= 0.96;
+      this._sparkCol[p3 + 2] *= 0.90;
+    }
+
+    if (aliveCount === 0) {
+      this._sparkPoints.visible = false;
+    } else {
+      this._sparkPoints.geometry.attributes.position.needsUpdate = true;
+      this._sparkPoints.geometry.attributes.color.needsUpdate = true;
+    }
+  }
+
+  /**
+   * Stage 4: Momentum-aware world-space collision resolution between player, bots, and arch pillars,
+   * with intensity-scaled tiered feedback (light / medium / heavy) and anti-spam cooldown.
+   */
+  _checkPlayerCollisions(dt) {
+    if (this._collisionCooldown > 0) {
+      this._collisionCooldown = Math.max(0, this._collisionCooldown - dt);
+    }
+
+    const c = CONFIG.collision;
+    let maxSeverity = 0;
+    let bestX = this.player.x;
+    let bestZ = this.player.z;
+    let bestNx = 0;
+    let bestNz = 1;
+
+    // 1. Player vs. AI bots (skip when vertically separated by > 1.35u during jumps)
+    const bots = this.botPool.bots;
     for (let i = 0; i < bots.length; i += 1) {
       const bot = bots[i];
-      const dx = this.player.x - bot.x;
-      const dz = this.player.z - bot.z;
-      const dSq = dx * dx + dz * dz;
-
-      if (dSq < radSq) {
-        const dist = Math.sqrt(dSq) || 0.001;
-        const nx = dx / dist;
-        const nz = dz / dist;
-
-        // Slight 8% speed reduction + world-space radial nudge away from bot
-        this.player.speed *= speedPenaltyFactor;
-        this.player.vx = this.player.vx * speedPenaltyFactor + nx * pushImpulse * 4;
-        this.player.vz = this.player.vz * speedPenaltyFactor + nz * pushImpulse * 4;
-        this.player.x += nx * (radius - dist + 0.25);
-        this.player.z += nz * (radius - dist + 0.25);
-
-        this.cameraRig.triggerShake(shakeAmp, shakeDuration);
-        this._collisionCooldown = cooldown;
-        break;
+      if (Math.abs(this.player.y - (bot.y || 0)) > 1.35) continue;
+      if (resolveCircleCollision(this.player, bot.x, bot.z, bot.vx, bot.vz, c.radius, _colInfo)) {
+        if (_colInfo.severity > maxSeverity) {
+          maxSeverity = _colInfo.severity;
+          bestX = _colInfo.contactX;
+          bestZ = _colInfo.contactZ;
+          bestNx = _colInfo.nx;
+          bestNz = _colInfo.nz;
+        }
       }
+    }
+
+    // 2. Player vs. Start/Finish arch pillars (strictly outside curb edges; skip if airborne above)
+    const pillars = this.track.archPillars;
+    if (pillars && this.player.y <= 1.35) {
+      for (let i = 0; i < pillars.length; i += 1) {
+        const pillar = pillars[i];
+        if (resolveCircleCollision(this.player, pillar.x, pillar.z, 0, 0, c.pillarRadius, _colInfo)) {
+          if (_colInfo.severity > maxSeverity) {
+            maxSeverity = _colInfo.severity;
+            bestX = _colInfo.contactX;
+            bestZ = _colInfo.contactZ;
+            bestNx = _colInfo.nx;
+            bestNz = _colInfo.nz;
+          }
+        }
+      }
+    }
+
+    // 3. Stage 6 ramp side/back wall impact feedback (reuses existing Stage 4 tiered shake & sparks)
+    if (this.player.lastRampImpactSeverity > maxSeverity) {
+      maxSeverity = this.player.lastRampImpactSeverity;
+      bestX = this.player.x;
+      bestZ = this.player.z;
+      bestNx = -Math.sin(this.player.yaw);
+      bestNz = -Math.cos(this.player.yaw);
+    }
+
+    const tier = classifyImpactTier(maxSeverity);
+    if (tier !== 'none' && this._collisionCooldown <= 0) {
+      if (tier === 'heavy') {
+        const t = Math.min(1, (maxSeverity - c.heavyThreshold) / Math.max(0.01, 1 - c.heavyThreshold));
+        const amp = c.mediumShakeAmp + (c.heavyShakeAmp - c.mediumShakeAmp) * (0.55 + 0.45 * t);
+        this.cameraRig.triggerShake(amp, c.heavyShakeDuration);
+        this._spawnImpactSparks(bestX, bestZ, bestNx, bestNz, 'heavy');
+      } else if (tier === 'medium') {
+        const t = Math.min(
+          1,
+          (maxSeverity - c.mediumThreshold) / Math.max(0.01, c.heavyThreshold - c.mediumThreshold),
+        );
+        const amp = c.mediumShakeAmp * (0.75 + 0.55 * t);
+        this.cameraRig.triggerShake(amp, c.mediumShakeDuration);
+        this._spawnImpactSparks(bestX, bestZ, bestNx, bestNz, 'medium');
+      } else {
+        // Light contact: subtle visual spark flecks only, zero camera shake
+        this._spawnImpactSparks(bestX, bestZ, bestNx, bestNz, 'light');
+      }
+      this._collisionCooldown = c.feedbackCooldown;
     }
   }
 
@@ -571,12 +1086,16 @@ export class RaceScene {
 
   _handleKeyDown(event) {
     if (event.code === 'KeyA' || event.code === 'ArrowLeft') {
+      if (event.code === 'ArrowLeft') event.preventDefault();
       this._keys.left = true;
     } else if (event.code === 'KeyD' || event.code === 'ArrowRight') {
+      if (event.code === 'ArrowRight') event.preventDefault();
       this._keys.right = true;
     } else if (event.code === 'KeyW' || event.code === 'ArrowUp') {
+      if (event.code === 'ArrowUp') event.preventDefault();
       this._keys.accel = true;
     } else if (event.code === 'KeyS' || event.code === 'ArrowDown') {
+      if (event.code === 'ArrowDown') event.preventDefault();
       this._keys.brake = true;
     } else if (event.code === 'KeyC' && !event.repeat) {
       this.toggleCamera();
@@ -618,9 +1137,14 @@ export class RaceScene {
   }
 
   _syncPlayerCarTransform() {
-    this.playerCarMesh.position.set(this.player.x, 0, this.player.z);
-    // Subtle render-only visual slip angle layered on top of physical yaw (camera follows physical yaw)
-    this.playerCarMesh.rotation.set(0, this.player.yaw + this.player.visualSlipYaw, 0);
+    const visualY = Math.max(0, this.player.y + this.player.bodyHeave);
+    this.playerCarMesh.position.set(this.player.x, visualY, this.player.z);
+    // Subtle render-only body pitch, yaw + slip angle, and roll (YXZ order; camera follows physical yaw)
+    this.playerCarMesh.rotation.set(
+      this.player.bodyPitch,
+      this.player.yaw + this.player.visualSlipYaw,
+      this.player.bodyRoll,
+    );
   }
 
   _tick(now) {
@@ -671,15 +1195,51 @@ export class RaceScene {
       _frameInput.steer = (right ? 1 : 0) - (left ? 1 : 0);
       this._emitControlsVisual(left, right, accel, brake);
 
-      // 2. Free-roam world-XZ player physics + windowed spline projection
+      // 2. Free-roam world-XZ + Stage 6 vertical/airborne + Stage 7 boost pad + off-road recovery
+      const wasAirborne = this.player.isAirborne;
+      const prevBoostCount = this.player.boostTriggerCount;
+      const prevRecoveryCount = this.player.recoveryCount;
       stepPlayerPhysics(this.player, _frameInput, dt, this.track, _projScratch, false);
 
-      // 3. Advance spline-locked bots & check world-space player-bot contact
-      this.botPool.update(dt, this.track, this.player, true);
-      this._checkPlayerBotCollisions(dt);
+      // Controlled off-road recovery feedback (clean camera re-center + brief banner)
+      if (this.player.recoveryCount > prevRecoveryCount) {
+        this.cameraRig.reset();
+        this.cameraRig.triggerShake(0.10, 0.16);
+        this._recoveryBannerTimer = 1.15;
+        if (!this._lastRecoveryVisible) {
+          this._lastRecoveryVisible = true;
+          if (this.callbacks.onRecoveryChange) this.callbacks.onRecoveryChange(true);
+        }
+      } else if (this._recoveryBannerTimer > 0) {
+        this._recoveryBannerTimer = Math.max(0, this._recoveryBannerTimer - dt);
+        if (this._recoveryBannerTimer === 0 && this._lastRecoveryVisible) {
+          this._lastRecoveryVisible = false;
+          if (this.callbacks.onRecoveryChange) this.callbacks.onRecoveryChange(false);
+        }
+      }
 
-      // 4. Sync car mesh and car-following camera rig
+      // Restrained Stage 7 visual activation burst strictly once on boost pad trigger
+      if (this.player.boostTriggerCount > prevBoostCount) {
+        this._spawnBoostBurst();
+      }
+
+      // Subtle, controlled camera shake strictly on airborne-to-grounded landing transition
+      if (wasAirborne && !this.player.isAirborne) {
+        computeLandingShake(this.player.lastLandingImpact, _landShake);
+        if (_landShake.amp > 0) {
+          this.cameraRig.triggerShake(_landShake.amp, _landShake.duration);
+        }
+      }
+
+      // 3. Advance spline-locked bots & check momentum-aware player collisions
+      this.botPool.update(dt, this.track, this.player, true);
+      this._checkPlayerCollisions(dt);
+
+      // 4. Sync car mesh, physics-driven skid marks, impact sparks, boost streaks, and camera rig
       this._syncPlayerCarTransform();
+      this._updateSkidMarks();
+      this._updateImpactSparks(dt);
+      this._updateBoostVisual(dt);
       this.cameraRig.update(dt, this.player);
 
       // 5. Speedometer (smooth needle + throttled integer KM/H & R badge)
@@ -733,6 +1293,11 @@ export class RaceScene {
           this._lastWrongWay = false;
           if (this.callbacks.onWrongWayChange) this.callbacks.onWrongWayChange(false);
         }
+        this._recoveryBannerTimer = 0;
+        if (this._lastRecoveryVisible) {
+          this._lastRecoveryVisible = false;
+          if (this.callbacks.onRecoveryChange) this.callbacks.onRecoveryChange(false);
+        }
         if (this._lastCountdownStep !== null) {
           this._lastCountdownStep = null;
           if (this.callbacks.onCountdownStep) this.callbacks.onCountdownStep(null);
@@ -755,6 +1320,8 @@ export class RaceScene {
 
       this.botPool.update(dt, this.track, this.player, true);
       this._syncPlayerCarTransform();
+      this._updateImpactSparks(dt);
+      this._updateBoostVisual(dt);
       this.cameraRig.updateOrbit(dt, this.player);
     }
 
@@ -827,10 +1394,33 @@ export class RaceScene {
     this.scene.remove(this.playerCarMesh);
     this.playerCarMesh.geometry.dispose();
 
+    if (this._skidMesh) {
+      this.scene.remove(this._skidMesh);
+      this._skidMesh.geometry.dispose();
+      this._skidMesh.material.dispose();
+      this._skidMesh = null;
+      this._skidPositions = null;
+      this._skidColors = null;
+    }
+
+    if (this._sparkPoints) {
+      this.scene.remove(this._sparkPoints);
+      this._sparkPoints.geometry.dispose();
+      this._sparkPoints.material.dispose();
+      this._sparkPoints = null;
+      this._sparkPos = null;
+      this._sparkCol = null;
+      this._sparkVel = null;
+      this._sparkLife = null;
+      this._sparkMaxLife = null;
+    }
+
     this.botPool.dispose();
     this.sharedCarMat.dispose();
 
     this._minimapOffscreen = null;
+    this._resetBoostVisual();
+    this._boostLinesEl = null;
     this.renderer.dispose();
   }
 }

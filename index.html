@@ -277,6 +277,51 @@
     <section id="race-screen" class="screen race-screen" aria-label="3D Race" hidden>
       <canvas id="race-canvas" aria-label="3D Race Track"></canvas>
 
+      <!-- Stage 7: Restrained peripheral arcade speed streaks (visible ONLY while boost is active) -->
+      <div id="boost-speed-lines" class="boost-speed-lines" aria-hidden="true">
+        <svg viewBox="0 0 1000 560" preserveAspectRatio="none">
+          <defs>
+            <linearGradient id="boost-streak-l" x1="0" y1="0.5" x2="1" y2="0.5">
+              <stop offset="0%" stop-color="#80F4FF" stop-opacity="0.72" />
+              <stop offset="100%" stop-color="#E6FCFF" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="boost-streak-r" x1="1" y1="0.5" x2="0" y2="0.5">
+              <stop offset="0%" stop-color="#80F4FF" stop-opacity="0.72" />
+              <stop offset="100%" stop-color="#E6FCFF" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="boost-streak-t" x1="0.5" y1="0" x2="0.5" y2="1">
+              <stop offset="0%" stop-color="#B8FF5C" stop-opacity="0.55" />
+              <stop offset="100%" stop-color="#80F4FF" stop-opacity="0" />
+            </linearGradient>
+            <linearGradient id="boost-streak-b" x1="0.5" y1="1" x2="0.5" y2="0">
+              <stop offset="0%" stop-color="#80F4FF" stop-opacity="0.5" />
+              <stop offset="100%" stop-color="#E6FCFF" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <!-- Left peripheral tapered streaks (center >72% completely unobstructed) -->
+          <polygon points="0,30 165,112 0,44" fill="url(#boost-streak-l)" />
+          <polygon points="0,115 145,168 0,126" fill="url(#boost-streak-l)" />
+          <polygon points="0,205 130,234 0,214" fill="url(#boost-streak-l)" />
+          <polygon points="0,295 132,286 0,305" fill="url(#boost-streak-l)" />
+          <polygon points="0,388 148,348 0,400" fill="url(#boost-streak-l)" />
+          <polygon points="0,485 168,425 0,502" fill="url(#boost-streak-l)" />
+          <!-- Right peripheral tapered streaks -->
+          <polygon points="1000,30 835,112 1000,44" fill="url(#boost-streak-r)" />
+          <polygon points="1000,115 855,168 1000,126" fill="url(#boost-streak-r)" />
+          <polygon points="1000,205 870,234 1000,214" fill="url(#boost-streak-r)" />
+          <polygon points="1000,295 868,286 1000,305" fill="url(#boost-streak-r)" />
+          <polygon points="1000,388 852,348 1000,400" fill="url(#boost-streak-r)" />
+          <polygon points="1000,485 832,425 1000,502" fill="url(#boost-streak-r)" />
+          <!-- Subtle top & bottom corner accents -->
+          <polygon points="170,0 260,72 186,0" fill="url(#boost-streak-t)" />
+          <polygon points="340,0 388,58 352,0" fill="url(#boost-streak-t)" />
+          <polygon points="660,0 612,58 648,0" fill="url(#boost-streak-t)" />
+          <polygon points="830,0 740,72 814,0" fill="url(#boost-streak-t)" />
+          <polygon points="190,560 272,492 204,560" fill="url(#boost-streak-b)" />
+          <polygon points="810,560 728,492 796,560" fill="url(#boost-streak-b)" />
+        </svg>
+      </div>
+
       <!-- Top HUD row: Exit + LAP (left), Mini-map (center), POS + Camera (right) -->
       <div id="race-hud-top" class="race-hud race-hud--top">
         <div class="race-hud-left">
@@ -347,6 +392,11 @@
       <!-- Wrong-way indicator -->
       <div id="wrong-way-banner" class="wrong-way-banner" aria-live="polite" hidden>
         WRONG WAY!
+      </div>
+
+      <!-- Brief off-road recovery indicator -->
+      <div id="recovery-banner" class="recovery-banner" aria-live="polite" hidden>
+        BACK ON TRACK
       </div>
 
       <!-- Bottom-left multi-touch steering buttons (>= 72px each) -->

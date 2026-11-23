@@ -19,7 +19,31 @@ const TUNING_FIELDS = [
   { key: 'slideRecoverRate', label: 'Slide Recov', min: 1.0, max: 10.0, step: 0.25 },
   { key: 'countersteerAssist', label: 'Countersteer', min: 0, max: 3.0, step: 0.1 },
   { key: 'visualSlipMax', label: 'Visual Slip', min: 0, max: 0.35, step: 0.01 },
+  // Stage 3: Weight Transfer & Suspension Body Dynamics
+  { key: 'bodyMaxRoll', label: 'Body Roll', min: 0, max: 0.16, step: 0.005 },
+  { key: 'bodyMaxPitch', label: 'Body Pitch', min: 0, max: 0.1, step: 0.005 },
+  { key: 'suspensionStiffness', label: 'Susp Stiff', min: 6, max: 20, step: 0.5 },
+  // Stage 6: Ramps, Airborne & Landing
+  { key: 'gravity', label: 'Gravity', min: 18, max: 48, step: 1 },
+  { key: 'jumpLaunchScale', label: 'Jump Launch', min: 0.6, max: 1.8, step: 0.05 },
+  { key: 'airControlRate', label: 'Air Control', min: 0.05, max: 0.6, step: 0.05 },
+  { key: 'airPitchScale', label: 'Air Pitch', min: 0.2, max: 1.4, step: 0.05 },
+  { key: 'landingPitchKick', label: 'Land Impact', min: 0.2, max: 1.6, step: 0.05 },
+  // Stage 7: Boost Pads & Speed Strips
+  { key: 'boostAccel', label: 'Boost Accel', min: 15, max: 65, step: 1 },
+  { key: 'boostDuration', label: 'Boost Dur', min: 0.5, max: 3.0, step: 0.05 },
+  { key: 'boostSpeedBonus', label: 'Boost Bonus', min: 4, max: 24, step: 1 },
+  { key: 'boostCooldown', label: 'Boost CD', min: 0.2, max: 2.0, step: 0.05 },
+  // Stage 7.5: Dynamic Camera Motion
+  { key: 'accelPullback', target: 'cameraDynamic', label: 'Cam Accel', min: 0, max: 0.8, step: 0.02 },
+  { key: 'brakePushIn', target: 'cameraDynamic', label: 'Cam Brake', min: 0, max: 0.6, step: 0.02 },
+  { key: 'lateralShift', target: 'cameraDynamic', label: 'Cam Lateral', min: 0, max: 0.9, step: 0.02 },
+  { key: 'driftShift', target: 'cameraDynamic', label: 'Cam Drift', min: 0, max: 1.0, step: 0.02 },
 ];
+
+function getFieldObj(field) {
+  return field.target === 'cameraDynamic' ? CONFIG.camera.dynamic : CONFIG.player;
+}
 
 /**
  * Create a compact, collapsible, development-only physics tuning panel (toggled with F4).
@@ -33,8 +57,8 @@ export function createDevTuningPanel(getPlayer) {
   // Capture initial defaults so Reset restores exact config.js values
   const defaults = {};
   for (let i = 0; i < TUNING_FIELDS.length; i += 1) {
-    const k = TUNING_FIELDS[i].key;
-    defaults[k] = CONFIG.player[k];
+    const f = TUNING_FIELDS[i];
+    defaults[f.key] = getFieldObj(f)[f.key];
   }
 
   const root = document.createElement('aside');
@@ -95,7 +119,8 @@ export function createDevTuningPanel(getPlayer) {
     nameSpan.textContent = f.label;
     const valSpan = document.createElement('span');
     valSpan.style.fontFamily = 'monospace';
-    valSpan.textContent = String(CONFIG.player[f.key]);
+    const targetObj = getFieldObj(f);
+    valSpan.textContent = String(targetObj[f.key]);
     top.append(nameSpan, valSpan);
 
     const range = document.createElement('input');
@@ -103,25 +128,25 @@ export function createDevTuningPanel(getPlayer) {
     range.min = String(f.min);
     range.max = String(f.max);
     range.step = String(f.step);
-    range.value = String(CONFIG.player[f.key]);
+    range.value = String(targetObj[f.key]);
     range.style.cssText = 'width:100%;margin:2px 0 0;accent-color:#0888F8;cursor:pointer;';
 
     range.addEventListener('input', () => {
       const next = Number(range.value);
-      CONFIG.player[f.key] = next;
+      targetObj[f.key] = next;
       valSpan.textContent = String(next);
     });
 
     row.append(top, range);
     root.appendChild(row);
-    inputs.push({ key: f.key, range, valSpan });
+    inputs.push({ field: f, key: f.key, range, valSpan });
   }
 
   resetBtn.addEventListener('click', () => {
     for (let i = 0; i < inputs.length; i += 1) {
       const item = inputs[i];
       const def = defaults[item.key];
-      CONFIG.player[item.key] = def;
+      getFieldObj(item.field)[item.key] = def;
       item.range.value = String(def);
       item.valSpan.textContent = String(def);
     }
@@ -149,13 +174,20 @@ export function createDevTuningPanel(getPlayer) {
 
     const p = getPlayer();
     if (!p) return;
-    const surface = p.offRoadFactor >= 0.95 ? 'Grass' : p.offRoadFactor > 0.05 ? 'Curb' : 'Asphalt';
+    const surface = p.surfaceType
+      ? p.surfaceType.charAt(0).toUpperCase() + p.surfaceType.slice(1)
+      : p.offRoadFactor >= 0.95 ? 'Grass' : p.offRoadFactor > 0.05 ? 'Curb' : 'Asphalt';
     const kmh = Math.round(Math.abs(p.speed) * CONFIG.speedToKmh);
+    const airTag = p.isAirborne ? 'AIR' : p.onRamp ? 'RAMP' : 'GND';
+    const bstTag = p.boostTimer > 0 ? 'ON ' : 'OFF';
     telemetry.textContent =
       `Spd: ${kmh} km/h (${p.speed.toFixed(1)})\n` +
       `YawR: ${p.yawRate.toFixed(2)}  Str: ${p.steerValue.toFixed(2)}\n` +
       `Slide: ${p.slideFactor.toFixed(2)}  vLat: ${p.lateralSpeed.toFixed(1)}\n` +
-      `Surf: ${surface} (${p.offRoadFactor.toFixed(2)})`;
+      `Pitch: ${p.bodyPitch.toFixed(3)}  Roll: ${p.bodyRoll.toFixed(3)}\n` +
+      `Surf: ${surface} (${p.surfaceBlend.toFixed(2)})\n` +
+      `Air: ${airTag}  Y:${p.y.toFixed(2)} Vy:${p.vy.toFixed(1)} L:${p.lastLandingImpact.toFixed(2)}\n` +
+      `Bst: ${bstTag}  T:${p.boostTimer.toFixed(2)}s  Pad:${p.lastBoostPadId}`;
   }
 
   function dispose() {
