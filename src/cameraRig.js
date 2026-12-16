@@ -185,6 +185,8 @@ export class CameraRig {
     this._shakeTimer = 0;
     this._shakeDuration = 0.001;
     this._shakeAmp = 0;
+    this._shakeDirX = 0;
+    this._shakeDirZ = 0;
     this._orbitAngle = 0;
     this._initialized = false;
     this._dyn = createCameraDynamicState();
@@ -222,15 +224,18 @@ export class CameraRig {
     this._initialized = false;
     this._currentRoll = 0;
     this._shakeTimer = 0;
+    this._shakeDirX = 0;
+    this._shakeDirZ = 0;
     this._orbitAngle = 0;
     resetCameraDynamicState(this._dyn);
   }
 
   /**
-   * Trigger a short impact camera shake. Only upgrades if stronger than any remaining active shake
-   * so sustained minor contact never causes stuttering or annoying continuous shake.
+   * Trigger a short impact camera shake with optional world-space directional kick.
+   * Only upgrades if stronger than any remaining active shake so sustained minor
+   * contact never causes stuttering or annoying continuous shake.
    */
-  triggerShake(amp, duration) {
+  triggerShake(amp, duration, dirX = 0, dirZ = 0) {
     const remainingAmp = this._shakeTimer > 0
       ? this._shakeAmp * (this._shakeTimer / this._shakeDuration)
       : 0;
@@ -238,6 +243,14 @@ export class CameraRig {
     this._shakeAmp = amp;
     this._shakeDuration = Math.max(0.01, duration);
     this._shakeTimer = this._shakeDuration;
+    const len = Math.hypot(dirX, dirZ);
+    if (len > 0.001) {
+      this._shakeDirX = dirX / len;
+      this._shakeDirZ = dirZ / len;
+    } else {
+      this._shakeDirX = 0;
+      this._shakeDirZ = 0;
+    }
   }
 
   /**
@@ -336,6 +349,19 @@ export class CameraRig {
       const amp = CONFIG.camera.slipRumbleAmp * slipIntensity * speedNorm;
       this.camera.position.addScaledVector(_right, Math.sin(this._rumbleClock) * amp);
       this.camera.position.y += Math.cos(this._rumbleClock * 1.41) * amp * 0.45;
+    } else if (!player.isAirborne && CONFIG.fx && CONFIG.fx.highSpeedRumbleAmp > 0) {
+      // Stage 8.6: Ultra-subtle road-feel micro-vibration at very high speed or active boost
+      const highThresh = CONFIG.maxSpeed * 0.90;
+      const isBoost = (player.boostTimer || 0) > 0;
+      if (absSpeed > highThresh || isBoost) {
+        this._rumbleClock += dt * (CONFIG.fx.highSpeedRumbleFreq || 54);
+        const speedFrac = clamp((absSpeed - highThresh) / Math.max(1, CONFIG.maxSpeed * 0.35), 0, 1);
+        const boostBonus = isBoost ? 0.65 : 0;
+        const modeScale = activeMode === 'hood' ? 0.35 : 1.0;
+        const amp = CONFIG.fx.highSpeedRumbleAmp * Math.min(1.25, speedFrac + boostBonus) * modeScale;
+        this.camera.position.y += Math.sin(this._rumbleClock) * amp;
+        this.camera.position.addScaledVector(_right, Math.cos(this._rumbleClock * 1.31) * amp * 0.55);
+      }
     }
 
     if (this._shakeTimer > 0) {
@@ -345,6 +371,12 @@ export class CameraRig {
       const amp = this._shakeAmp * decay;
       this.camera.position.y += Math.sin(phase) * amp;
       this.camera.position.addScaledVector(_right, Math.cos(phase * 1.23) * amp);
+      // Brief directional punch along contact normal on initial impact frames
+      if (this._shakeDirX !== 0 || this._shakeDirZ !== 0) {
+        const punch = this._shakeAmp * decay * decay * 0.55;
+        this.camera.position.x += this._shakeDirX * punch;
+        this.camera.position.z += this._shakeDirZ * punch;
+      }
     }
 
     // 6. Aim camera and apply roll driven by actual yaw rate
