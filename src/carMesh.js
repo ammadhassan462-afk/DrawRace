@@ -38,9 +38,10 @@ function makeColoredPart(sourceGeo, hexColor, tx, ty, tz) {
  *
  * @param {number} colorHex
  * @param {THREE.MeshLambertMaterial} [sharedMaterial]
+ * @param {number | null} [stripeHex=null]
  * @returns {THREE.Mesh}
  */
-export function buildCarMesh(colorHex, sharedMaterial) {
+export function buildCarMesh(colorHex, sharedMaterial, stripeHex = null) {
   const parts = [];
 
   // Lower body chassis
@@ -52,8 +53,12 @@ export function buildCarMesh(colorHex, sharedMaterial) {
   // Cabin roof cap
   parts.push(makeColoredPart(new THREE.BoxGeometry(1.58, 0.08, 1.6), colorHex, 0, 1.33, 0.25));
 
-  // Twin racing stripes (dark navy on white cars, white on all colored cars)
-  const stripeColor = colorHex === 0xf2f5fa ? 0x184898 : 0xffffff;
+  // Twin racing stripes (custom cosmetic stripeHex, or default dark navy on white / white on colored)
+  const stripeColor = stripeHex !== null && stripeHex !== undefined
+    ? stripeHex
+    : colorHex === 0xf2f5fa
+      ? 0x184898
+      : 0xffffff;
   parts.push(makeColoredPart(new THREE.BoxGeometry(0.22, 0.03, 4.18), stripeColor, -0.24, 0.84, 0));
   parts.push(makeColoredPart(new THREE.BoxGeometry(0.22, 0.03, 4.18), stripeColor, 0.24, 0.84, 0));
   parts.push(makeColoredPart(new THREE.BoxGeometry(0.22, 0.03, 1.62), stripeColor, -0.24, 1.38, 0.25));

@@ -10,17 +10,17 @@ const GRID_MINOR_STEP = 32;
 const GRID_MAJOR_EVERY = 4;
 
 const COLORS = {
-  bg: '#082858',
-  bgEdge: '#051B40',
-  gridMinor: 'rgba(24, 72, 152, 0.34)',
-  gridMajor: 'rgba(24, 72, 152, 0.62)',
-  checkerDark: 'rgba(4, 24, 62, 0.55)',
-  checkerLight: 'rgba(40, 108, 208, 0.24)',
-  strokeGlow: '#045CFC',
-  strokeOuter: '#1E96FF',
-  strokeCore: '#B4FCFC',
+  bg: '#160B36',
+  bgEdge: '#0B0620',
+  gridMinor: 'rgba(116, 72, 214, 0.24)',
+  gridMajor: 'rgba(154, 102, 248, 0.44)',
+  checkerDark: 'rgba(14, 7, 36, 0.72)',
+  checkerLight: 'rgba(138, 74, 245, 0.28)',
+  strokeGlow: '#2563EB',
+  strokeOuter: '#38BDF8',
+  strokeCore: '#C8FCFF',
   strokeHot: '#FFFFFF',
-  closePreview: 'rgba(180, 252, 252, 0.45)',
+  closePreview: 'rgba(200, 252, 255, 0.5)',
   startDot: '#FFFFFF',
   invalidGlow: 'rgba(255, 90, 120, 0.55)',
   invalidStroke: '#FF5A78',
@@ -140,6 +140,7 @@ export class DrawPad {
       pointCount,
       isClosed: true,
       isValid: true,
+      profile: geoCheck.profile || null,
       reason: geoCheck.repaired
         ? `Track ready — tight corners smoothed (${pointCount} pts)`
         : `Track ready (${pointCount} pts)`,

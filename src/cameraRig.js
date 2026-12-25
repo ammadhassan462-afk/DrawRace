@@ -10,8 +10,83 @@ const _right = new THREE.Vector3();
 const _desiredPos = new THREE.Vector3();
 const _desiredLook = new THREE.Vector3();
 
+// Dev-only: safely detect development mode without throwing in plain Node test runs.
+const _isDev = typeof import.meta.env !== 'undefined' && Boolean(import.meta.env.DEV);
+
+// Dev-only vehicle screen-space measurement scratch (allocated once, never per-frame in production).
+const _devBox = new THREE.Box3();
+const _devCorner = new THREE.Vector3();
+const _devProj = new THREE.Vector4();
+
 function clamp(v, lo, hi) {
   return v < lo ? lo : v > hi ? hi : v;
+}
+
+// Safe viewport dimension reads. Node / headless test environments have no
+// `window`; fall back to 0 so mobile framing is never applied there and the
+// pure helper below stays fully deterministic for unit tests.
+function _viewportWidth() {
+  return typeof window !== 'undefined' ? window.innerWidth : 0;
+}
+function _viewportHeight() {
+  return typeof window !== 'undefined' ? window.innerHeight : 0;
+}
+
+/**
+ * Determine whether the given viewport is a small mobile landscape.
+ * Landscape orientation, height at/below the mobile threshold, and a mobile-like
+ * aspect ratio are all required so ultrawide desktop monitors and desktop windows
+ * resized to short/wide proportions are not accidentally treated as mobile.
+ * Pure, zero-allocation, deterministic for unit tests.
+ * @param {number} width
+ * @param {number} height
+ * @returns {boolean}
+ */
+export function isMobileLandscapeViewport(width, height) {
+  return width > height && height <= CONFIG.camera.chaseMobileMaxHeight && width / height > 1.5;
+}
+
+/**
+ * Return the chase offset Z to use for the given viewport dimensions.
+ * Mobile landscape viewports use a closer chase distance so the player car
+ * occupies more of the narrow screen. Desktop and non-chase modes return
+ * `offsetZ` unchanged.
+ * Pure, zero-allocation, deterministic for unit tests.
+ * @param {'chase' | 'hood'} activeMode
+ * @param {number} offsetZ
+ * @param {number} width
+ * @param {number} height
+ * @returns {number}
+ */
+export function chaseOffsetZForViewport(activeMode, offsetZ, width, height) {
+  if (activeMode !== 'chase') return offsetZ;
+  if (isMobileLandscapeViewport(width, height)) {
+    return CONFIG.camera.chaseMobileOffsetZ;
+  }
+  return offsetZ;
+}
+
+/**
+ * Return the target vertical FOV for the given speed/boost state on a given
+ * viewport class. Desktop keeps the existing 59->73 degree speed curve plus an
+ * 8 degree boost-pad bonus. Mobile uses a more conservative curve so the player
+ * car does not shrink excessively during acceleration and boost, while still
+ * retaining a sense of speed.
+ * Pure, zero-allocation, deterministic for unit tests.
+ * @param {number} speedRatio - Normalised speed [0..1]
+ * @param {boolean} isBoost - Whether a boost pad is active
+ * @param {boolean} isMobile - Whether the viewport is a small mobile landscape
+ * @returns {number} Target vertical FOV in degrees
+ */
+export function chaseFovForViewport(speedRatio, isBoost, isMobile) {
+  const baseFov = CONFIG.camera.baseFov;
+  let fovRange = CONFIG.camera.maxFovBoost;      // desktop: 59 -> 73
+  let boostFov = isBoost ? CONFIG.camera.boostFovBonus : 0;    // desktop: 8 when boost active, 0 otherwise
+  if (isMobile) {
+    fovRange = CONFIG.camera.chaseMobileFovMax - baseFov;   // mobile: 59 -> 66
+    boostFov = isBoost ? CONFIG.camera.chaseMobileBoostFovBonus : 0;      // mobile: 4 when boost active, 0 otherwise
+  }
+  return baseFov + speedRatio * fovRange + boostFov;
 }
 
 /**
@@ -185,9 +260,14 @@ export class CameraRig {
     this._shakeTimer = 0;
     this._shakeDuration = 0.001;
     this._shakeAmp = 0;
+    this._shakeDirX = 0;
+    this._shakeDirZ = 0;
     this._orbitAngle = 0;
     this._initialized = false;
     this._dyn = createCameraDynamicState();
+    this._vehicleRig = null;
+    this._devMeasureAccum = 0;
+    this._devVehicleScreenSpace = null;
   }
 
   getMode() {
@@ -222,15 +302,95 @@ export class CameraRig {
     this._initialized = false;
     this._currentRoll = 0;
     this._shakeTimer = 0;
+    this._shakeDirX = 0;
+    this._shakeDirZ = 0;
     this._orbitAngle = 0;
     resetCameraDynamicState(this._dyn);
   }
 
   /**
-   * Trigger a short impact camera shake. Only upgrades if stronger than any remaining active shake
-   * so sustained minor contact never causes stuttering or annoying continuous shake.
+   * Bind the player vehicle rig so camera can project its bounding box for
+   * development-only screen-space measurement (throttled to ~1 Hz).
    */
-  triggerShake(amp, duration) {
+  setVehicleRig(rig) {
+    this._vehicleRig = rig;
+  }
+
+  /**
+   * Lightweight development-only measurement of the player vehicle's on-screen
+   * bounding box. Eight corners of the vehicle's local bounding box are projected
+   * through the inverse view and projection matrices, then throttled to ~1 Hz.
+   * Returns an object with width/height percentages and centre coordinates in NDC,
+   * or null if the vehicle rig is not bound.
+   */
+  _measureVehicleScreenSpace() {
+    const rig = this._vehicleRig;
+    if (!rig || !rig.modelGroup) return null;
+    // Canvas rect: CameraRig is constructed with the camera only, so fall back to
+    // querying the live canvas in development.
+    const canvas = this.canvas || (typeof document !== 'undefined' ? document.querySelector('canvas') : null);
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const vw = rect.width || 1;
+    const vh = rect.height || 1;
+    // Keep camera matrix world inverse up to date for accurate projection.
+    this.camera.updateMatrixWorld();
+    _devBox.setFromObject(rig.modelGroup);
+    const min = _devBox.min;
+    const max = _devBox.max;
+    // 8 corners via sign combos — no per-corner allocation.
+    const corners = [
+      min.x, min.y, min.z,
+      max.x, min.y, min.z,
+      min.x, max.y, min.z,
+      max.x, max.y, min.z,
+      min.x, min.y, max.z,
+      max.x, min.y, max.z,
+      min.x, max.y, max.z,
+      max.x, max.y, max.z,
+    ];
+    let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+    let anyVisible = false;
+    for (let i = 0; i < 8; i += 1) {
+      _devCorner.set(corners[i * 3], corners[i * 3 + 1], corners[i * 3 + 2]);
+      _devCorner.applyMatrix4(this.camera.matrixWorldInverse);
+      _devProj.set(_devCorner.x, _devCorner.y, _devCorner.z, 1).applyMatrix4(this.camera.projectionMatrix);
+      const pw = _devProj.w;
+      let ndcX, ndcY;
+      if (Math.abs(pw) > 1e-6) {
+        ndcX = _devProj.x / pw;
+        ndcY = _devProj.y / pw;
+      } else {
+        ndcX = _devProj.x > 0 ? 1 : -1;
+        ndcY = _devProj.y > 0 ? 1 : -1;
+      }
+      if (ndcX < -1) ndcX = -1;
+      if (ndcX > 1) ndcX = 1;
+      if (ndcY < -1) ndcY = -1;
+      if (ndcY > 1) ndcY = 1;
+      anyVisible = true;
+      if (ndcX < minX) minX = ndcX;
+      if (ndcX > maxX) maxX = ndcX;
+      if (ndcY < minY) minY = ndcY;
+      if (ndcY > maxY) maxY = ndcY;
+    }
+    if (!anyVisible) return null;
+    return {
+      widthPct: ((maxX - minX) / 2) * 100,
+      heightPct: ((maxY - minY) / 2) * 100,
+      centerX: ((minX + maxX) / 2 + 1) / 2 * 100,
+      centerY: ((1 - (minY + maxY) / 2) / 2) * 100,
+      viewportW: vw,
+      viewportH: vh,
+    };
+  }
+
+  /**
+   * Trigger a short impact camera shake with optional world-space directional kick.
+   * Only upgrades if stronger than any remaining active shake so sustained minor
+   * contact never causes stuttering or annoying continuous shake.
+   */
+  triggerShake(amp, duration, dirX = 0, dirZ = 0) {
     const remainingAmp = this._shakeTimer > 0
       ? this._shakeAmp * (this._shakeTimer / this._shakeDuration)
       : 0;
@@ -238,6 +398,14 @@ export class CameraRig {
     this._shakeAmp = amp;
     this._shakeDuration = Math.max(0.01, duration);
     this._shakeTimer = this._shakeDuration;
+    const len = Math.hypot(dirX, dirZ);
+    if (len > 0.001) {
+      this._shakeDirX = dirX / len;
+      this._shakeDirZ = dirZ / len;
+    } else {
+      this._shakeDirX = 0;
+      this._shakeDirZ = 0;
+    }
   }
 
   /**
@@ -252,6 +420,9 @@ export class CameraRig {
   update(dt, player, forceMode = null) {
     const activeMode = forceMode || this.mode;
     const modeCfg = CONFIG.camera[activeMode];
+    const width = _viewportWidth();
+    const height = _viewportHeight();
+    const isMobile = isMobileLandscapeViewport(width, height);
 
     // 1. Car world position and heading basis (car faces -Z at yaw = 0)
     const carY = player.y || 0;
@@ -263,9 +434,18 @@ export class CameraRig {
     //    Stage 7.5/7.6: Bounded dynamic motion offsets + smooth chase reverse orbit around car
     stepCameraDynamicMotion(this._dyn, player, activeMode, dt);
     const ox = modeCfg.offset.x + this._dyn.offsetX;
-    const oy = modeCfg.offset.y;
-    const oz = modeCfg.offset.z + this._dyn.offsetZ;
+    const oy = isMobile ? CONFIG.camera.chaseMobileOffsetY : modeCfg.offset.y;
+    const ozBase = chaseOffsetZForViewport(
+      activeMode,
+      modeCfg.offset.z,
+      width,
+      height,
+    );
+    const oz = ozBase + this._dyn.offsetZ;
     const revAngle = activeMode === 'chase' ? this._dyn.reverseAngle : 0;
+    // Mobile look-ahead brings the look target closer on small landscape screens,
+    // raising the car in the frame without changing its apparent size (that is FOV's job).
+    const lookAhead = isMobile ? CONFIG.camera.chaseMobileLookAhead : modeCfg.lookAhead;
 
     _desiredPos.copy(_playerPos);
     _desiredPos.y += oy + (activeMode === 'hood' ? carY : carY * 0.85);
@@ -294,10 +474,10 @@ export class CameraRig {
           : 0;
       if (turnLead !== 0) {
         const lookYaw = player.yaw + turnLead;
-        _desiredLook.x += -Math.sin(lookYaw) * modeCfg.lookAhead;
-        _desiredLook.z += -Math.cos(lookYaw) * modeCfg.lookAhead;
+        _desiredLook.x += -Math.sin(lookYaw) * lookAhead;
+        _desiredLook.z += -Math.cos(lookYaw) * lookAhead;
       } else {
-        _desiredLook.addScaledVector(_forward, modeCfg.lookAhead);
+        _desiredLook.addScaledVector(_forward, lookAhead);
       }
     }
     _desiredLook.y = activeMode === 'hood' ? 1.05 + carY * 0.9 : 1.3 + carY * 0.72;
@@ -336,6 +516,19 @@ export class CameraRig {
       const amp = CONFIG.camera.slipRumbleAmp * slipIntensity * speedNorm;
       this.camera.position.addScaledVector(_right, Math.sin(this._rumbleClock) * amp);
       this.camera.position.y += Math.cos(this._rumbleClock * 1.41) * amp * 0.45;
+    } else if (!player.isAirborne && CONFIG.fx && CONFIG.fx.highSpeedRumbleAmp > 0) {
+      // Stage 8.6: Ultra-subtle road-feel micro-vibration at very high speed or active boost
+      const highThresh = CONFIG.maxSpeed * 0.90;
+      const isBoost = (player.boostTimer || 0) > 0;
+      if (absSpeed > highThresh || isBoost) {
+        this._rumbleClock += dt * (CONFIG.fx.highSpeedRumbleFreq || 54);
+        const speedFrac = clamp((absSpeed - highThresh) / Math.max(1, CONFIG.maxSpeed * 0.35), 0, 1);
+        const boostBonus = isBoost ? 0.65 : 0;
+        const modeScale = activeMode === 'hood' ? 0.35 : 1.0;
+        const amp = CONFIG.fx.highSpeedRumbleAmp * Math.min(1.25, speedFrac + boostBonus) * modeScale;
+        this.camera.position.y += Math.sin(this._rumbleClock) * amp;
+        this.camera.position.addScaledVector(_right, Math.cos(this._rumbleClock * 1.31) * amp * 0.55);
+      }
     }
 
     if (this._shakeTimer > 0) {
@@ -345,6 +538,12 @@ export class CameraRig {
       const amp = this._shakeAmp * decay;
       this.camera.position.y += Math.sin(phase) * amp;
       this.camera.position.addScaledVector(_right, Math.cos(phase * 1.23) * amp);
+      // Brief directional punch along contact normal on initial impact frames
+      if (this._shakeDirX !== 0 || this._shakeDirZ !== 0) {
+        const punch = this._shakeAmp * decay * decay * 0.55;
+        this.camera.position.x += this._shakeDirX * punch;
+        this.camera.position.z += this._shakeDirZ * punch;
+      }
     }
 
     // 6. Aim camera and apply roll driven by actual yaw rate
@@ -359,16 +558,26 @@ export class CameraRig {
       this.camera.rotateZ(this._currentRoll);
     }
 
-    // 7. Dynamic FOV boost with speed + subtle Stage 7 boost-pad FOV surge (in both modes)
+    // 7. Dynamic FOV boost with speed + subtle Stage 7 boost-pad FOV surge.
+    // Desktop keeps the existing 59->73 degree curve plus an 8 degree boost bonus.
+    // Mobile uses a more conservative curve so the car does not shrink excessively
+    // during acceleration and boost, while still retaining a sense of speed.
     const speedRatio = Math.min(1, Math.max(0, absSpeed / CONFIG.maxSpeed));
-    const boostFov = player.boostTimer > 0 ? CONFIG.camera.boostFovBonus : 0;
-    const targetFov = CONFIG.camera.baseFov + speedRatio * CONFIG.camera.maxFovBoost + boostFov;
+    const targetFov = chaseFovForViewport(speedRatio, player.boostTimer > 0, isMobile);
     const fovAlpha = 1 - Math.exp(-CONFIG.camera.fovLerp * dt);
     const nextFov = this._currentFov + (targetFov - this._currentFov) * fovAlpha;
     if (Math.abs(nextFov - this._currentFov) > 0.02) {
       this._currentFov = nextFov;
       this.camera.fov = nextFov;
       this.camera.updateProjectionMatrix();
+    }
+    // 8. Dev-only vehicle screen-space measurement (throttled to 1 Hz).
+    if (_isDev && this._vehicleRig) {
+      this._devMeasureAccum += dt;
+      if (this._devMeasureAccum >= 1.0) {
+        this._devMeasureAccum = 0;
+        this._devVehicleScreenSpace = this._measureVehicleScreenSpace();
+      }
     }
   }
 

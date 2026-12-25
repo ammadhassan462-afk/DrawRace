@@ -8,7 +8,16 @@
     "build": "vite build",
     "preview": "vite preview",
     "test:physics": "node scripts/testPhysics.mjs",
-    "test:track": "node scripts/testTrackValidation.mjs"
+    "test:track": "node scripts/testTrackValidation.mjs",
+    "test:ai": "node scripts/testAI.mjs",
+    "test:fx": "node scripts/testRaceEffects.mjs",
+    "test:results": "node scripts/testRaceResults.mjs",
+    "test:progression": "node scripts/testProgression.mjs",
+    "test:variety": "node scripts/testTrackVariety.mjs",
+    "test:audio": "node scripts/testAudio.mjs",
+    "test:scenery": "node scripts/testScenery.mjs",
+    "test:vehicles": "node scripts/testVehicles.mjs",
+    "test:env": "node scripts/testEnvironment.mjs"
   },
   "dependencies": {
     "three": "^0.187.0"

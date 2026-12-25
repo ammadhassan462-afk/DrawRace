@@ -1,4 +1,5 @@
 import { CONFIG } from './config.js';
+import { NEUTRAL_VEHICLE_STATS, getVehiclePhysicsProfile } from './vehicleCatalog.js';
 
 // Pre-allocated scratch objects for zero-allocation ramp, boost, global projection & recovery queries
 const _rampScratch = { onRamp: false, rampId: -1, u: 0, height: 0, slope: 0, halfWidth: 0, latCenter: 0 };
@@ -34,8 +35,10 @@ const _recTan = makeScratchVec3();
  * Create a mutable free-roam player physics state object (zero per-frame allocations).
  * Pure JS — zero Three.js or DOM dependencies so it runs identically in Node tests and browser.
  */
-export function createPlayerState() {
+export function createPlayerState(vehicleId = null) {
   return {
+    vehicleId: vehicleId || null,
+    vehicleStats: vehicleId ? getVehiclePhysicsProfile(vehicleId) : NEUTRAL_VEHICLE_STATS,
     x: 0,
     y: 0,              // Stage 6: Vertical height above road surface (>= 0)
     z: 0,
@@ -49,6 +52,7 @@ export function createPlayerState() {
     steerValue: 0,     // Smoothed steer input [-1, +1] with asymmetric centering
     brakeHoldTime: 0,  // Accumulated forward braking hold time (seconds) for progressive braking
     slideFactor: 0,    // Progressive grip-loss / slide intensity [0..1]
+    cornerLoad: 0,     // Stage 4.1.3C: Normalized cornering load [0..1] from centripetal demand (shared with audio)
     visualSlipYaw: 0,  // Subtle render-only car body slip angle (radians; decoupled from physical yaw)
     // Stage 3: Weight transfer & critically-damped body dynamics (render-only, zero movement coupling)
     weightLong: 0,     // Normalized longitudinal weight shift [-1 rearward accel .. +1 forward brake]
@@ -94,6 +98,47 @@ export function createPlayerState() {
     isWrongWay: false,
     progress: 0,       // Monotonic progress (laps + t); negative on starting grid
   };
+}
+
+/**
+ * Phase 4.8.3: Pure, zero-allocation effective engine-audio drive state resolver.
+ * Aligns engine audio throttle/brake/boost signals with actual longitudinal physics so
+ * Space-bar handbrake deceleration never falsely plays full-throttle acceleration.
+ *
+ * @param {object} player
+ * @param {{ accel?: boolean, brake?: boolean, drift?: boolean }} input
+ * @param {{ isAccelerating: boolean, isBraking: boolean, isBoosting: boolean }} out
+ */
+export function resolveDriveAudioInputs(player, input, out) {
+  const speed = player.speed || 0;
+  const revThresh = CONFIG.player.reverseThreshold;
+  const brake = Boolean(input && input.brake);
+  const drift = Boolean(input && input.drift);
+  const accel = Boolean(input && input.accel);
+
+  const isHandbrakeForward = drift && !brake && speed > revThresh;
+  const isDeceleratingForward = (brake || isHandbrakeForward) && speed > revThresh;
+
+  out.isAccelerating = accel && !isDeceleratingForward;
+  out.isBraking = brake || isHandbrakeForward;
+  out.isBoosting = (player.boostTimer || 0) > 0 && !brake && !isHandbrakeForward && speed >= 0;
+  return out;
+}
+
+/**
+ * Phase 4.8.3: Pure, zero-allocation analog speedometer needle ratio [0..1].
+ * Scales cleanly against the active vehicle's boosted speed ceiling so the needle
+ * never saturates early during boost or in faster unlocked vehicles.
+ *
+ * @param {number} absSpeed
+ * @param {{ topSpeed?: number, boost?: number } | null} [vehicleStats]
+ * @returns {number}
+ */
+export function computeSpeedometerRatio(absSpeed, vehicleStats = null) {
+  const topScale = Math.max(1, (vehicleStats && vehicleStats.topSpeed) || 1);
+  const boostScale = Math.max(1, (vehicleStats && vehicleStats.boost) || 1);
+  const ceiling = CONFIG.maxSpeed * topScale + CONFIG.player.boostSpeedBonus * boostScale;
+  return clamp(Math.abs(absSpeed || 0) / Math.max(1, ceiling), 0, 1);
 }
 
 /**
@@ -239,16 +284,22 @@ export function computeYawRate(absSpeed, offRoadFactor) {
 }
 
 /**
- * Stage 1: Asymmetric steering centering + rotational yaw inertia.
+ * Stage 1 / Phase 4.8.3: Asymmetric steering centering + rotational yaw inertia,
+ * with a modest, bounded speed-dependent yaw turn-in assist when Space drift is held
+ * while moving forward on the ground (never active when stationary, reversing, airborne,
+ * or countersteering).
  * Returns midpoint yaw for frame-rate-independent curved integration.
  */
-function updateSteeringAndYaw(state, targetSteer, offRoad, dt) {
+function updateSteeringAndYaw(state, targetSteer, offRoad, dt, isDriftHeld = false) {
   const p = CONFIG.player;
+  const vs = state.vehicleStats || NEUTRAL_VEHICLE_STATS;
+  const handling = vs.handling || 1;
+  const weight = vs.weight || 1;
 
   const isReturning =
     Math.abs(targetSteer) < Math.abs(state.steerValue) ||
     (targetSteer !== 0 && state.steerValue !== 0 && Math.sign(targetSteer) !== Math.sign(state.steerValue));
-  const steerRate = isReturning ? p.steerReturnRate : p.steerTurnRate;
+  const steerRate = (isReturning ? p.steerReturnRate : p.steerTurnRate) * (0.7 + 0.3 * handling);
   const steerAlpha = 1 - Math.exp(-steerRate * dt);
   state.steerValue += (targetSteer - state.steerValue) * steerAlpha;
   if (targetSteer === 0 && Math.abs(state.steerValue) < 1e-4) {
@@ -257,12 +308,30 @@ function updateSteeringAndYaw(state, targetSteer, offRoad, dt) {
 
   const absSpeed = Math.abs(state.speed);
   const steerDir = state.speed < -0.2 ? -1 : 1;
-  const targetYawRate = -state.steerValue * steerDir * computeYawRate(absSpeed, offRoad);
+
+  // Phase 4.8.3: Bounded handbrake drift turn-in assist (forward grounded motion above min speed only)
+  let driftYawMult = 1;
+  const driftMinSpd = p.driftYawMinSpeed ?? 8.0;
+  if (isDriftHeld && !state.isAirborne && state.speed > driftMinSpd && Math.abs(state.steerValue) > 1e-4) {
+    const isCountersteering =
+      Math.abs(state.lateralSpeed) > 0.35 &&
+      Math.abs(state.steerValue) > 0.05 &&
+      state.steerValue * state.lateralSpeed > 0;
+    if (!isCountersteering) {
+      const fullSpd = Math.max(driftMinSpd + 1, p.driftYawFullSpeed ?? 22.0);
+      const rawBlend = clamp((state.speed - driftMinSpd) / (fullSpd - driftMinSpd), 0, 1);
+      const speedBlend = rawBlend * (2 - rawBlend);
+      const surfaceScale = 1 - offRoad * 0.45;
+      driftYawMult = 1 + (p.driftYawAssistMax ?? 0.22) * speedBlend * surfaceScale;
+    }
+  }
+
+  const targetYawRate = -state.steerValue * steerDir * computeYawRate(absSpeed, offRoad) * handling * driftYawMult;
 
   const yawIsSettling =
     Math.abs(targetYawRate) < Math.abs(state.yawRate) ||
     (targetYawRate !== 0 && state.yawRate !== 0 && Math.sign(targetYawRate) !== Math.sign(state.yawRate));
-  const yawResponse = yawIsSettling ? p.yawSettleRate : p.yawAccelRate;
+  const yawResponse = (yawIsSettling ? p.yawSettleRate : p.yawAccelRate) * (0.7 + 0.3 * handling) / (0.85 + 0.15 * weight);
   const yawAlpha = 1 - Math.exp(-yawResponse * dt);
 
   const prevYawRate = state.yawRate;
@@ -283,7 +352,40 @@ function updateSteeringAndYaw(state, targetSteer, offRoad, dt) {
  */
 function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingToStop, dt) {
   const p = CONFIG.player;
-  const effectiveMaxSpeed = CONFIG.maxSpeed * (1 - offRoad * (1 - p.offRoadSpeedFactor));
+  const vs = state.vehicleStats || NEUTRAL_VEHICLE_STATS;
+  const effectiveMaxSpeed = CONFIG.maxSpeed * (vs.topSpeed || 1) * (1 - offRoad * (1 - p.offRoadSpeedFactor));
+  const effAccelRate = p.accelRate * (vs.acceleration || 1);
+  const effBrakeBase = (p.brakeBaseDecel * (vs.braking || 1)) / (0.85 + 0.15 * (vs.weight || 1));
+  const effBoostBonus = p.boostSpeedBonus * (vs.boost || 1);
+  const effBoostAccelBase = p.boostAccel * (vs.boost || 1);
+
+  // Stage 4.1.3C: Physically informed cornering load & induced tire-scrub resistance.
+  // Derived from actual centripetal lateral demand (|v * yawRate|) & active slip, never raw stationary steering.
+  const lateralDemand = Math.abs(vForward) * Math.abs(state.yawRate);
+  const demandStart = p.cornerDragDemandStart ?? 22.0;
+  const demandPeak = Math.max(demandStart + 1, p.lateralGripLimit * 1.15);
+  const rawCornerLoad =
+    !isBrakingToStop && vForward > 2.0
+      ? clamp((lateralDemand - demandStart) / (demandPeak - demandStart), 0, 1)
+      : 0;
+  const loadAlpha = 1 - Math.exp(-10 * dt);
+  state.cornerLoad += (rawCornerLoad - state.cornerLoad) * loadAlpha;
+  if (rawCornerLoad === 0 && state.cornerLoad < 1e-4) {
+    state.cornerLoad = 0;
+  }
+
+  // Quadratic induced tire-scrub drag (negligible in gentle curves, meaningful in medium/tight corners)
+  const cornerLoad = state.cornerLoad;
+  const boostDragScale = state.boostTimer > 0 ? 0.45 : 1.0;
+  const coastDragScale = input.accel || input.brake ? 1.0 : 0.14;
+  const inducedCornerDrag =
+    !isBrakingToStop && vForward > 2.0 && cornerLoad > 0
+      ? ((p.cornerDragRate ?? 9.5) * cornerLoad * cornerLoad +
+          (p.cornerSlideDragRate ?? 6.5) * state.slideFactor * cornerLoad) *
+        boostDragScale *
+        coastDragScale *
+        dt
+      : 0;
 
   if (isBrakingToStop) {
     state.brakeHoldTime = 0;
@@ -293,26 +395,31 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
     return 0;
   }
 
-  // Stage 7: Active boost acceleration (smooth, bounded, frame-rate independent; braking still overrides)
-  if (state.boostTimer > 0 && !input.brake && vForward >= 0) {
+  // Stage 7: Active boost acceleration (smooth, bounded, frame-rate independent; braking/handbrake still overrides)
+  const isHandbrakeForward = !!(input.drift && !input.brake && vForward > p.reverseThreshold);
+
+  if (state.boostTimer > 0 && !input.brake && !isHandbrakeForward && vForward >= 0) {
     state.brakeHoldTime = 0;
-    const boostCap = effectiveMaxSpeed + p.boostSpeedBonus * (1 - offRoad * 0.55);
+    const boostCap = effectiveMaxSpeed + effBoostBonus * (1 - offRoad * 0.55);
+    let nextBoostV;
     if (vForward < boostCap) {
       const surfaceAccelScale = 1 - offRoad * (1 - p.offRoadAccelFactor);
-      const effBoostAccel = p.boostAccel * surfaceAccelScale;
-      return Math.min(boostCap, vForward + effBoostAccel * dt);
+      const effBoostAccel = effBoostAccelBase * surfaceAccelScale;
+      nextBoostV = Math.min(boostCap, vForward + effBoostAccel * dt);
+    } else {
+      nextBoostV = Math.max(boostCap, vForward - p.boostReturnDecel * dt);
     }
-    return Math.max(boostCap, vForward - p.boostReturnDecel * dt);
+    return Math.max(0, nextBoostV - inducedCornerDrag);
   }
 
-  if (input.accel && !input.brake) {
+  if (input.accel && !input.brake && !isHandbrakeForward) {
     state.brakeHoldTime = 0;
 
     if (vForward < 0) {
       const next = vForward + p.reverseRecoveryDecel * dt;
       if (next >= 0) {
         const leftoverDt = dt - Math.abs(vForward) / p.reverseRecoveryDecel;
-        return leftoverDt > 0 ? Math.min(effectiveMaxSpeed, p.accelRate * leftoverDt) : 0;
+        return leftoverDt > 0 ? Math.min(effectiveMaxSpeed, effAccelRate * leftoverDt) : 0;
       }
       return next;
     }
@@ -320,13 +427,16 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
     if (vForward < effectiveMaxSpeed) {
       const ratio = clamp(vForward / Math.max(1, effectiveMaxSpeed), 0, 1);
       const surfaceAccelScale = 1 - offRoad * (1 - p.offRoadAccelFactor);
-      const effAccel = p.accelRate * surfaceAccelScale * (1 - p.accelTaper * ratio * ratio);
-      return Math.min(effectiveMaxSpeed, vForward + effAccel * dt);
+      // Traction-circle sharing: high cornering load leaves less longitudinal grip for acceleration
+      const tractionShare = 1 - (p.cornerAccelShare ?? 0.42) * cornerLoad;
+      const effAccel = effAccelRate * surfaceAccelScale * tractionShare * (1 - p.accelTaper * ratio * ratio);
+      const accelerated = Math.min(effectiveMaxSpeed, vForward + effAccel * dt);
+      return Math.max(0, accelerated - inducedCornerDrag);
     }
 
     // Smooth wind-down after boost ends (on asphalt) or when entering grass above off-road cap
     const bleedDecel = offRoad > 0.05 ? Math.max(p.offRoadDecel, p.boostReturnDecel) : p.boostReturnDecel;
-    return Math.max(effectiveMaxSpeed, vForward - bleedDecel * dt);
+    return Math.max(0, Math.max(effectiveMaxSpeed, vForward - bleedDecel * dt) - inducedCornerDrag);
   }
 
   if (input.brake && !input.accel) {
@@ -340,22 +450,35 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
       state.brakeHoldTime += dt * (1 - 0.85 * effectiveTurnLoad);
       const mult = Math.min(p.brakeMaxMult, 1 + state.brakeHoldTime * p.brakeRampRate);
       const turnBrakeScale = 1 - p.brakeTurnReduction * effectiveTurnLoad;
-      const decel = p.brakeBaseDecel * mult * turnBrakeScale * dt;
+      const decel = effBrakeBase * mult * turnBrakeScale * dt;
       return Math.max(0, vForward - decel);
     }
 
     state.brakeHoldTime = 0;
     const maxRev = p.maxReverseSpeed * (1 - offRoad * 0.35);
     if (vForward > 0) {
-      const next = vForward - p.brakeBaseDecel * dt;
+      const next = vForward - effBrakeBase * dt;
       return next <= 0 ? 0 : next;
     }
     return Math.max(-maxRev, vForward - p.reverseAccel * dt);
   }
 
-  if (input.accel && input.brake) {
-    // Stage 5: Simultaneous gas + brake behaves as controlled trail-braking when moving forward
-    // (supports quick gas-to-brake drift initiation without falling through to coasting)
+  if (isHandbrakeForward && !input.accel) {
+    // Phase 4.6.1: Spacebar handbrake while coasting slows into drift without ever engaging reverse
+    const turnLoad = Math.max(Math.abs(state.steerValue), state.slideFactor);
+    const lowSpeedBlend = clamp((vForward - 2) / 5, 0, 1);
+    const effectiveTurnLoad = turnLoad * lowSpeedBlend;
+
+    state.brakeHoldTime += dt * (1 - 0.85 * effectiveTurnLoad);
+    const mult = Math.min(p.brakeMaxMult, 1 + state.brakeHoldTime * p.brakeRampRate);
+    const turnBrakeScale = 1 - p.brakeTurnReduction * effectiveTurnLoad;
+    const decel = effBrakeBase * mult * turnBrakeScale * dt;
+    return Math.max(0, vForward - decel);
+  }
+
+  if (input.accel && (input.brake || isHandbrakeForward)) {
+    // Stage 5 / Phase 4.6.1: Simultaneous gas + brake (or Spacebar handbrake) behaves as controlled
+    // trail-braking when moving forward (supports quick drift initiation without falling through to coasting)
     // and holds cleanly at rest without reverse creep.
     if (vForward > p.reverseThreshold) {
       const turnLoad = Math.max(Math.abs(state.steerValue), state.slideFactor);
@@ -365,7 +488,7 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
       state.brakeHoldTime += dt * (0.45 * (1 - 0.85 * effectiveTurnLoad));
       const mult = Math.min(p.brakeMaxMult, 1 + state.brakeHoldTime * p.brakeRampRate);
       const turnBrakeScale = 1 - p.brakeTurnReduction * effectiveTurnLoad;
-      const decel = p.brakeBaseDecel * 0.55 * mult * turnBrakeScale * dt;
+      const decel = effBrakeBase * 0.55 * mult * turnBrakeScale * dt;
       return Math.max(0, vForward - decel);
     }
     state.brakeHoldTime = 0;
@@ -381,7 +504,7 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
 
   const aeroDecel = p.coastAeroDrag * absV * Math.sqrt(absV);
   const rollDecel = p.coastRollDrag * (1 + offRoad * 0.75);
-  const totalDrop = (aeroDecel + rollDecel) * dt;
+  const totalDrop = (aeroDecel + rollDecel) * dt + inducedCornerDrag;
 
   if (vForward > 0) return Math.max(0, vForward - totalDrop);
   return Math.min(0, vForward + totalDrop);
@@ -393,15 +516,17 @@ function updateLongitudinalVelocity(state, input, vForward, offRoad, isBrakingTo
  */
 function updateLateralGripAndSlide(state, input, vForward, vLateral, offRoad, dt) {
   const p = CONFIG.player;
+  const vs = state.vehicleStats || NEUTRAL_VEHICLE_STATS;
+  const gripStat = vs.grip || 1;
   const absForward = Math.abs(vForward);
 
-  // 1. Centripetal cornering demand vs. surface lateral grip budget
+  // 1. Centripetal cornering demand vs. surface lateral grip budget (scaled by vehicle grip)
   const lateralDemand = absForward * Math.abs(state.yawRate);
-  const isTrailBraking = input.brake && vForward > 4 && Math.abs(state.steerValue) > 0.15;
+  const isTrailBraking = (input.brake || input.drift) && vForward > 4 && Math.abs(state.steerValue) > 0.15;
   const brakeGripScale = isTrailBraking
     ? 1 - p.brakeDriftGripShift * Math.abs(state.steerValue)
     : 1;
-  const surfaceGripLimit = Math.max(1, p.lateralGripLimit * (1 - offRoad * 0.58) * brakeGripScale);
+  const surfaceGripLimit = Math.max(1, p.lateralGripLimit * gripStat * (1 - offRoad * 0.58) * brakeGripScale);
   const excess = lateralDemand > surfaceGripLimit
     ? (lateralDemand - surfaceGripLimit) / surfaceGripLimit
     : 0;
@@ -497,11 +622,21 @@ function updateBodyDynamics(state, prevSpeed, prevLatSpeed, dt) {
   const omega = Math.max(2, p.suspensionStiffness);
   const expTerm = Math.exp(-omega * dt);
 
-  const targetPitch = -state.weightLong * p.bodyMaxPitch;
-  const pitchDiff = state.bodyPitch - targetPitch;
-  const pitchTmp = state.bodyPitchVel + omega * pitchDiff;
-  state.bodyPitch = clamp(targetPitch + (pitchDiff + pitchTmp * dt) * expTerm, -p.bodyMaxPitch, p.bodyMaxPitch);
-  state.bodyPitchVel = (state.bodyPitchVel - pitchTmp * omega * dt) * expTerm;
+  // Phase 4.8.2: When climbing a ramp, skip flat-road pitch clamp so bodyPitch smoothly tracks ramp incline
+  if (!state.onRamp) {
+    const targetPitch = -state.weightLong * p.bodyMaxPitch;
+    const pitchDiff = state.bodyPitch - targetPitch;
+    const pitchTmp = state.bodyPitchVel + omega * pitchDiff;
+    state.bodyPitch = clamp(targetPitch + (pitchDiff + pitchTmp * dt) * expTerm, -p.bodyMaxPitch, p.bodyMaxPitch);
+    state.bodyPitchVel = (state.bodyPitchVel - pitchTmp * omega * dt) * expTerm;
+
+    if (Math.abs(targetPitch) < 1e-5 && Math.abs(state.bodyPitch) < 1e-5 && Math.abs(state.bodyPitchVel) < 1e-4) {
+      state.bodyPitch = 0;
+      state.bodyPitchVel = 0;
+    }
+  } else {
+    state.bodyPitchVel = 0;
+  }
 
   const targetRoll = state.weightLat * p.bodyMaxRoll;
   const rollDiff = state.bodyRoll - targetRoll;
@@ -509,10 +644,6 @@ function updateBodyDynamics(state, prevSpeed, prevLatSpeed, dt) {
   state.bodyRoll = clamp(targetRoll + (rollDiff + rollTmp * dt) * expTerm, -p.bodyMaxRoll, p.bodyMaxRoll);
   state.bodyRollVel = (state.bodyRollVel - rollTmp * omega * dt) * expTerm;
 
-  if (Math.abs(targetPitch) < 1e-5 && Math.abs(state.bodyPitch) < 1e-5 && Math.abs(state.bodyPitchVel) < 1e-4) {
-    state.bodyPitch = 0;
-    state.bodyPitchVel = 0;
-  }
   if (Math.abs(targetRoll) < 1e-5 && Math.abs(state.bodyRoll) < 1e-5 && Math.abs(state.bodyRollVel) < 1e-4) {
     state.bodyRoll = 0;
     state.bodyRollVel = 0;
@@ -600,6 +731,7 @@ export function recoverPlayerToTrack(state, track, targetT, projScratch) {
   state.yawRate = 0;
   state.steerValue = 0;
   state.slideFactor = 0;
+  state.cornerLoad = 0;
   state.visualSlipYaw = 0;
   state.brakeHoldTime = 0;
   state.weightLong = 0;
@@ -891,6 +1023,15 @@ function stepAirbornePhysics(state, input, targetSteer, dt) {
   state.weightLong *= Math.exp(-6 * dt);
   state.weightLat *= Math.exp(-6 * dt);
 
+  // Phase 4.8.2: Smoothly decay grounded slide/load/visual-slip states & clear brake hold while airborne
+  state.brakeHoldTime = 0;
+  state.slideFactor *= Math.exp(-6.0 * dt);
+  if (state.slideFactor < 1e-4) state.slideFactor = 0;
+  state.cornerLoad *= Math.exp(-8.0 * dt);
+  if (state.cornerLoad < 1e-4) state.cornerLoad = 0;
+  state.visualSlipYaw *= Math.exp(-8.5 * dt);
+  if (Math.abs(state.visualSlipYaw) < 1e-4) state.visualSlipYaw = 0;
+
   // 5. Landing detection & response at road/ground level (y <= 0)
   if (state.y <= 0) {
     const impactSpeed = Math.max(0, -state.vy);
@@ -1064,7 +1205,7 @@ function updateRampAndTakeoff(state, track, projScratch, dt) {
           state.vy = launchVy;
           state.airTime = 0;
           state.peakJumpHeight = state.y;
-          state.airPitch = rampAngle;
+          state.airPitch = state.bodyPitch;
           state.airRoll = state.bodyRoll;
           state.rampCooldownId = _rampScratch.rampId;
           state.rampCooldownTimer = p.rampReTriggerCooldown;
@@ -1098,7 +1239,7 @@ function updateRampAndTakeoff(state, track, projScratch, dt) {
         state.vy = launchVy;
         state.airTime = 0;
         state.peakJumpHeight = state.y;
-        state.airPitch = clamp(Math.atan(prevSlope), 0, p.airMaxPitch);
+        state.airPitch = state.bodyPitch;
         state.airRoll = state.bodyRoll;
         state.rampCooldownId = prevRampId;
         state.rampCooldownTimer = p.rampReTriggerCooldown;
@@ -1213,8 +1354,9 @@ export function stepPlayerPhysics(state, input, dt, track, projScratch, isBrakin
 
   const off = state.surfaceBlend;
 
-  // 1. Asymmetric steering & yaw angular inertia
-  const midYaw = updateSteeringAndYaw(state, targetSteer, off, dt);
+  // 1. Asymmetric steering & yaw angular inertia (with bounded Phase 4.8.3 Space drift turn-in assist)
+  const isDriftHeld = !isBrakingToStop && Boolean(input && input.drift);
+  const midYaw = updateSteeringAndYaw(state, targetSteer, off, dt, isDriftHeld);
 
   // Forward (-Z rotated by yaw) and Right (+X rotated by yaw) unit vectors
   const fx = -Math.sin(midYaw);

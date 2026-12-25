@@ -397,6 +397,60 @@ function inspectSampledRibbon(worldPoints) {
 }
 
 /**
+ * Stage 11: Rotate the cyclic control-point array index (zero geometry change!) so t = 0
+ * (Start/Finish arch & 5-car starting grid) sits on a clean straight/flowing section rather
+ * than inside a tight hairpin when the player began drawing at a sharp corner.
+ */
+function rotateStartToBestStraight(points) {
+  const n = points.length;
+  if (n < 12) return points;
+
+  const bendAt = new Float64Array(n);
+  for (let i = 0; i < n; i += 1) {
+    const prev = points[(i - 1 + n) % n];
+    const curr = points[i];
+    const next = points[(i + 1) % n];
+    const ax = curr.x - prev.x;
+    const az = curr.z - prev.z;
+    const bx = next.x - curr.x;
+    const bz = next.z - curr.z;
+    const aLen = Math.hypot(ax, az) || 1;
+    const bLen = Math.hypot(bx, bz) || 1;
+    const dot = Math.max(-1, Math.min(1, (ax * bx + az * bz) / (aLen * bLen)));
+    bendAt[i] = 1 - dot; // 0 = perfectly straight, 2 = 180-deg reversal
+  }
+
+  // Score a 5-vertex window around each index (grid behind t=0 + launch straight ahead)
+  let bestIdx = 0;
+  let bestScore = Infinity;
+  let zeroScore = 0;
+  for (let i = 0; i < n; i += 1) {
+    const score =
+      bendAt[(i - 2 + n) % n] * 1.15 +
+      bendAt[(i - 1 + n) % n] * 1.3 +
+      bendAt[i] * 1.4 +
+      bendAt[(i + 1) % n] * 1.2 +
+      bendAt[(i + 2) % n] * 0.95;
+    if (i === 0) zeroScore = score;
+    if (score < bestScore) {
+      bestScore = score;
+      bestIdx = i;
+    }
+  }
+
+  // Only rotate if index 0 is actually in a meaningful bend compared to the cleanest straight
+  if (bestIdx === 0 || zeroScore <= bestScore + 0.045) {
+    return points;
+  }
+
+  const rotated = new Array(n);
+  for (let i = 0; i < n; i += 1) {
+    rotated[i] = points[(bestIdx + i) % n];
+  }
+  return rotated;
+}
+
+/**
  * Repair-first track preparation pipeline shared by both DrawPad validation and 3D buildTrack.
  * Preserves the player's creative layout while locally smoothing tight kinks, trimming minor
  * closure overshoots, and gently separating close parallel lanes before ever rejecting.
@@ -417,13 +471,14 @@ export function prepareTrackPoints(points2D) {
   }
 
   const halfTotal = CONFIG.roadHalfWidth + CONFIG.curbWidth;
-  // Control-polygon radius margin so CatmullRom interpolation never dips below halfTotal
-  const minSafeRadius = halfTotal * 1.6;
+  // Control-polygon radius margin: preserves intentional chicanes/bends while keeping CatmullRom fold-free
+  const minSafeRadius = halfTotal * 1.54;
   const targetClearance = 2 * CONFIG.roadHalfWidth + 2.5;
   const scalesToTry = [
     CONFIG.trackWorldSize,
     Math.round(CONFIG.trackWorldSize * 1.24),
     Math.round(CONFIG.trackWorldSize * 1.42),
+    Math.round(CONFIG.trackWorldSize * 1.58),
   ];
 
   let lastCode = 'FOLD';
@@ -443,6 +498,9 @@ export function prepareTrackPoints(points2D) {
     let finalPts = closeRes.repaired
       ? adaptiveRepairTightTurns(closeRes.points, minSafeRadius, 24).points
       : closeRes.points;
+
+    // Align t=0 onto a clean straightaway BEFORE ribbon fold verification so exact returned samples are verified
+    finalPts = rotateStartToBestStraight(finalPts);
 
     let targetedRepair = false;
 
@@ -524,13 +582,18 @@ export function prepareTrackPoints(points2D) {
 }
 
 /**
- * Validate a drawn 2D loop using the repair-first pipeline.
+ * Validate a drawn 2D loop using the repair-first pipeline and attach lightweight
+ * Stage 11.1 track identity characteristics when valid.
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
- * @returns {{ ok: boolean, repaired: boolean, reason: string }}
+ * @returns {{ ok: boolean, repaired: boolean, reason: string, profile: ReturnType<typeof analyzeTrackCharacteristics> | null }}
  */
 export function validateTrackGeometry(points2D) {
   const res = prepareTrackPoints(points2D);
-  return { ok: res.ok, repaired: res.repaired, reason: res.reason };
+  if (!res.ok || !res.worldPoints) {
+    return { ok: false, repaired: false, reason: res.reason, profile: null };
+  }
+  const profile = analyzePreparedTrack(res.worldPoints);
+  return { ok: true, repaired: res.repaired, reason: res.reason, profile };
 }
 
 /**
@@ -631,17 +694,16 @@ function createGrassTexture() {
   canvas.height = size;
   const ctx = canvas.getContext('2d');
 
-  ctx.fillStyle = CONFIG.world.grassLit;
+  // Neutral-luminance mottled ground fallback so theme color tinting works cleanly on frame 0
+  ctx.fillStyle = '#B8B8B8';
   ctx.fillRect(0, 0, size, size);
 
-  // Subtle alternating sunlit/shaded bands (cartoon arcade turf)
-  ctx.fillStyle = 'rgba(74, 148, 40, 0.24)';
+  ctx.fillStyle = 'rgba(130, 130, 130, 0.24)';
   ctx.fillRect(0, 0, size, size * 0.5);
 
-  ctx.fillStyle = 'rgba(74, 148, 40, 0.14)';
+  ctx.fillStyle = 'rgba(145, 145, 145, 0.14)';
   ctx.fillRect(0, 0, size * 0.5, size);
 
-  // Crisp subtle tufts for motion reference
   let seed = 4242;
   const rand = () => {
     seed = (seed * 16807) % 2147483647;
@@ -650,7 +712,7 @@ function createGrassTexture() {
   for (let i = 0; i < 600; i += 1) {
     const x = rand() * size;
     const y = rand() * size;
-    ctx.fillStyle = rand() > 0.5 ? 'rgba(255,255,200,0.12)' : 'rgba(34,92,20,0.16)';
+    ctx.fillStyle = rand() > 0.5 ? 'rgba(235,235,235,0.16)' : 'rgba(105,105,105,0.18)';
     ctx.fillRect(x, y, 4 + rand() * 5, 3 + rand() * 4);
   }
 
@@ -662,6 +724,126 @@ function createGrassTexture() {
   tex.repeat.set(repeat, repeat);
   tex.anisotropy = 4;
   return tex;
+}
+
+/**
+ * Phase 4.5.2C: Convert the 512x512 grass-meadow.jpg into a single cached neutral-luminance
+ * CanvasTexture ONCE at load time, preserving 100% of its natural grain & micro-variation
+ * while removing its green-channel bias so Alpine/Desert/Forest/Coastal tints render true-to-hue.
+ * Immediately disposes the original loaded Texture so only 1 GPU ground texture exists.
+ */
+function convertToNeutralLuminanceTexture(srcTex) {
+  if (!srcTex || !srcTex.image || typeof document === 'undefined') return srcTex;
+  try {
+    const img = srcTex.image;
+    const w = img.naturalWidth || img.width || 512;
+    const h = img.naturalHeight || img.height || 512;
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx || typeof ctx.getImageData !== 'function') return srcTex;
+
+    ctx.drawImage(img, 0, 0, w, h);
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+    const pxCount = w * h;
+
+    // Pass 1: measure mean Rec.709 luminance
+    let sumLum = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      sumLum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+    }
+    const meanLum = pxCount > 0 ? sumLum / pxCount : 80;
+
+    // Pass 2: normalize grain around neutral sRGB 178 (~0.70) while amplifying subtle surface detail
+    for (let i = 0; i < d.length; i += 4) {
+      const lum = 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+      const v = Math.max(92, Math.min(238, Math.round(178 + (lum - meanLum) * 1.45)));
+      d[i] = v;
+      d[i + 1] = v;
+      d[i + 2] = v;
+    }
+    ctx.putImageData(imgData, 0, 0);
+
+    const neutral = new THREE.CanvasTexture(canvas);
+    neutral.colorSpace = THREE.SRGBColorSpace;
+    neutral.wrapS = THREE.RepeatWrapping;
+    neutral.wrapT = THREE.RepeatWrapping;
+    const repeat = Math.round(CONFIG.groundSize / 34);
+    neutral.repeat.set(repeat, repeat);
+    neutral.generateMipmaps = true;
+    neutral.minFilter = THREE.LinearMipmapLinearFilter;
+    neutral.anisotropy = 4;
+    neutral.needsUpdate = true;
+
+    // Original green texture is not referenced anywhere else — dispose to avoid duplicate GPU memory
+    srcTex.dispose();
+    return neutral;
+  } catch {
+    return srcTex;
+  }
+}
+
+// Stage 4.2.7: Module-level cached external surface textures (512x512 optimized JPEGs, loaded ONCE).
+// Reused across Race Again & Draw New Track; never disposed per-track.
+const WORLD_TEXTURE_URLS = {
+  road: './assets/textures/road-asphalt.jpg',
+  grass: './assets/textures/grass-meadow.jpg',
+};
+let _sharedRoadTex = null;
+let _sharedGrassTex = null;
+let _worldTexPromise = null;
+
+export function loadSharedWorldTextures() {
+  if (_sharedRoadTex && _sharedGrassTex) {
+    return Promise.resolve({ road: _sharedRoadTex, grass: _sharedGrassTex });
+  }
+  if (_worldTexPromise) return _worldTexPromise;
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return Promise.resolve({ road: null, grass: null });
+  }
+
+  const loader = new THREE.TextureLoader();
+  const loadOne = (url, configure) =>
+    new Promise((resolve) => {
+      loader.load(
+        url,
+        (tex) => {
+          configure(tex);
+          resolve(tex);
+        },
+        undefined,
+        () => resolve(null),
+      );
+    });
+
+  _worldTexPromise = Promise.all([
+    loadOne(WORLD_TEXTURE_URLS.road, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.ClampToEdgeWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.anisotropy = 4;
+    }),
+    loadOne(WORLD_TEXTURE_URLS.grass, (tex) => {
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      const repeat = Math.round(CONFIG.groundSize / 34);
+      tex.repeat.set(repeat, repeat);
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.anisotropy = 4;
+    }),
+  ]).then(([road, grass]) => {
+    if (road) _sharedRoadTex = road;
+    if (grass) _sharedGrassTex = convertToNeutralLuminanceTexture(grass);
+    return { road: _sharedRoadTex, grass: _sharedGrassTex };
+  });
+
+  return _worldTexPromise;
 }
 
 /**
@@ -1031,6 +1213,8 @@ export function findSafeRamps(sampleTanX, sampleTanZ, totalLength, roadHalfWidth
   const halfWidth = roadHalfWidth * cfg.widthFraction;
   for (let c = 0; c < candidates.length && selected.length < cfg.maxCount; c += 1) {
     const cand = candidates[c];
+    // Stage 11: Never force a ramp into a sharp corner on purely twisty/technical tracks
+    if (selected.length === 0 && cand.score > 0.65) break;
     // For a second ramp, require a genuinely clean straight stretch (not a tight curve)
     if (selected.length > 0 && cand.score > 0.35) break;
 
@@ -1167,12 +1351,14 @@ function buildRampsMesh(ramps, curve) {
       const lz1 = lzArr[s + 1];
       const y1 = yArr[s + 1];
 
-      // Alternating arcade deck stripes + bright takeoff lip on final 2 slices
+      // Stage 4.2.5: High-contrast arcade ramp deck + bright orange takeoff lip + raised 3D warning rails
       const isLip = s >= slices - 2;
       const isBand = s % 2 === 1;
-      const deckColor = isLip ? 0xffa000 : isBand ? 0x5c6678 : 0x4b5364;
-      const railColor = s % 2 === 0 ? 0xf8c808 : 0x1e2c44;
-      const skirtColor = 0x2a364d;
+      const deckColor = isLip ? 0xff6d00 : isBand ? 0xffb300 : 0x263238;
+      const railColor = s % 2 === 0 ? 0xe53935 : 0xf8fafc;
+      const skirtColor = s % 2 === 0 ? 0x37474f : 0x263238;
+      const railLift0 = s === 0 ? 0.08 : 0.36;
+      const railLift1 = 0.36;
 
       // Center driving deck (CCW from +Y: left0 -> right0 -> right1 -> left1)
       pushQuad(
@@ -1183,39 +1369,53 @@ function buildRampsMesh(ramps, curve) {
         deckColor,
       );
 
-      // Left warning rail strip (CCW from +Y)
+      // Left raised warning rail top & inner curb face (makes 3D upward slope unmistakable from afar)
       pushQuad(
-        x0 - lx0 * hw, y0, z0 - lz0 * hw,
+        x0 - lx0 * hw, y0 + railLift0, z0 - lz0 * hw,
+        x0 - lx0 * innerHw, y0 + railLift0, z0 - lz0 * innerHw,
+        x1 - lx1 * innerHw, y1 + railLift1, z1 - lz1 * innerHw,
+        x1 - lx1 * hw, y1 + railLift1, z1 - lz1 * hw,
+        railColor,
+      );
+      pushQuad(
         x0 - lx0 * innerHw, y0, z0 - lz0 * innerHw,
         x1 - lx1 * innerHw, y1, z1 - lz1 * innerHw,
-        x1 - lx1 * hw, y1, z1 - lz1 * hw,
+        x1 - lx1 * innerHw, y1 + railLift1, z1 - lz1 * innerHw,
+        x0 - lx0 * innerHw, y0 + railLift0, z0 - lz0 * innerHw,
         railColor,
       );
 
-      // Right warning rail strip (CCW from +Y)
+      // Right raised warning rail top & inner curb face
       pushQuad(
-        x0 + lx0 * innerHw, y0, z0 + lz0 * innerHw,
-        x0 + lx0 * hw, y0, z0 + lz0 * hw,
-        x1 + lx1 * hw, y1, z1 + lz1 * hw,
+        x0 + lx0 * innerHw, y0 + railLift0, z0 + lz0 * innerHw,
+        x0 + lx0 * hw, y0 + railLift0, z0 + lz0 * hw,
+        x1 + lx1 * hw, y1 + railLift1, z1 + lz1 * hw,
+        x1 + lx1 * innerHw, y1 + railLift1, z1 + lz1 * innerHw,
+        railColor,
+      );
+      pushQuad(
+        x0 + lx0 * innerHw, y0 + railLift0, z0 + lz0 * innerHw,
+        x1 + lx1 * innerHw, y1 + railLift1, z1 + lz1 * innerHw,
         x1 + lx1 * innerHw, y1, z1 + lz1 * innerHw,
+        x0 + lx0 * innerHw, y0, z0 + lz0 * innerHw,
         railColor,
       );
 
-      // Left vertical side skirt (faces outward -lat)
+      // Left vertical side skirt (faces outward -lat, extends up to rail top)
       pushQuad(
         x0 - lx0 * hw, baseElevation, z0 - lz0 * hw,
-        x0 - lx0 * hw, y0, z0 - lz0 * hw,
-        x1 - lx1 * hw, y1, z1 - lz1 * hw,
+        x0 - lx0 * hw, y0 + railLift0, z0 - lz0 * hw,
+        x1 - lx1 * hw, y1 + railLift1, z1 - lz1 * hw,
         x1 - lx1 * hw, baseElevation, z1 - lz1 * hw,
         skirtColor,
       );
 
-      // Right vertical side skirt (faces outward +lat)
+      // Right vertical side skirt (faces outward +lat, extends up to rail top)
       pushQuad(
         x0 + lx0 * hw, baseElevation, z0 + lz0 * hw,
         x1 + lx1 * hw, baseElevation, z1 + lz1 * hw,
-        x1 + lx1 * hw, y1, z1 + lz1 * hw,
-        x0 + lx0 * hw, y0, z0 + lz0 * hw,
+        x1 + lx1 * hw, y1 + railLift1, z1 + lz1 * hw,
+        x0 + lx0 * hw, y0 + railLift0, z0 + lz0 * hw,
         skirtColor,
       );
     }
@@ -1332,6 +1532,8 @@ export function findSafeBoostPads(sampleTanX, sampleTanZ, totalLength, roadHalfW
   const halfWidth = roadHalfWidth * cfg.widthFraction;
   for (let c = 0; c < candidates.length && selected.length < cfg.maxCount; c += 1) {
     const cand = candidates[c];
+    // Stage 11: Avoid forcing a boost pad into a sharp hairpin when track has no clean flow
+    if (selected.length === 0 && cand.score > 0.85) break;
     // For 2nd & 3rd pads, require clean flowing road (avoid tight hairpins)
     if (selected.length > 0 && cand.score > 0.45) break;
 
@@ -1491,6 +1693,173 @@ function buildBoostPadsMesh(boostPads, curve, texture) {
   return mesh;
 }
 
+export const TRACK_IDENTITY_DESCRIPTIONS = {
+  Speedway: 'Long straights. Maximum speed opportunities.',
+  'Flowing Circuit': 'Sweeping turns. Keep your momentum.',
+  'Technical Circuit': 'Tight corners. Precision matters.',
+  'Chicane Sprint': 'Rapid direction changes. Stay sharp.',
+};
+
+/**
+ * Stage 11 / 11.1: Lightweight deterministic track characteristics classifier derived purely
+ * from precomputed curvature samples, track length, and placed features (zero extra spline queries).
+ *
+ * @param {Float32Array} sampleCurvature
+ * @param {number} length
+ * @param {Array<object>} [ramps=[]]
+ * @param {Array<object>} [boostPads=[]]
+ */
+export function analyzeTrackCharacteristics(sampleCurvature, length, ramps = [], boostPads = []) {
+  const n = sampleCurvature ? sampleCurvature.length : 0;
+  if (n === 0 || !Number.isFinite(length) || length <= 0) {
+    return {
+      archetype: 'Flowing Circuit',
+      description: TRACK_IDENTITY_DESCRIPTIONS['Flowing Circuit'],
+      length: 0,
+      straightRatio: 0,
+      avgCurvature: 0,
+      maxCurvature: 0,
+      cornerCount: 0,
+      tightCornerCount: 0,
+      directionChanges: 0,
+      rampCount: ramps.length,
+      boostCount: boostPads.length,
+    };
+  }
+
+  let straightCount = 0;
+  let sumAbsK = 0;
+  let maxAbsK = 0;
+
+  // Detect contiguous corner clusters (|k| >= 0.013) & direction reversals (chicanes / S-curves)
+  let inCorner = false;
+  let curSign = 0;
+  let curPeak = 0;
+  let cornerCount = 0;
+  let tightCornerCount = 0;
+  let directionChanges = 0;
+  let prevCornerSign = 0;
+  let firstCornerSign = 0;
+
+  for (let i = 0; i < n; i += 1) {
+    const k = sampleCurvature[i];
+    const absK = Math.abs(k);
+    sumAbsK += absK;
+    if (absK > maxAbsK) maxAbsK = absK;
+    if (absK < 0.0075) straightCount += 1;
+
+    const sign = k >= 0 ? 1 : -1;
+    if (absK >= 0.013) {
+      if (!inCorner) {
+        inCorner = true;
+        curSign = sign;
+        curPeak = absK;
+      } else if (sign !== curSign) {
+        // Direct left<->right reversal without straight in between (classic chicane / S-bend)
+        cornerCount += 1;
+        if (curPeak >= 0.023) tightCornerCount += 1;
+        if (firstCornerSign === 0) firstCornerSign = curSign;
+        if (prevCornerSign !== 0 && prevCornerSign !== curSign) directionChanges += 1;
+        prevCornerSign = curSign;
+        curSign = sign;
+        curPeak = absK;
+      } else if (absK > curPeak) {
+        curPeak = absK;
+      }
+    } else if (inCorner) {
+      cornerCount += 1;
+      if (curPeak >= 0.023) tightCornerCount += 1;
+      if (firstCornerSign === 0) firstCornerSign = curSign;
+      if (prevCornerSign !== 0 && prevCornerSign !== curSign) directionChanges += 1;
+      prevCornerSign = curSign;
+      inCorner = false;
+      curPeak = 0;
+    }
+  }
+  if (inCorner) {
+    cornerCount += 1;
+    if (curPeak >= 0.023) tightCornerCount += 1;
+    if (firstCornerSign === 0) firstCornerSign = curSign;
+    if (prevCornerSign !== 0 && prevCornerSign !== curSign) directionChanges += 1;
+    prevCornerSign = curSign;
+  }
+  if (cornerCount >= 2 && firstCornerSign !== 0 && prevCornerSign !== 0 && firstCornerSign !== prevCornerSign) {
+    directionChanges += 1;
+  }
+
+  const straightRatio = straightCount / n;
+  const avgCurvature = sumAbsK / n;
+
+  // Deterministic, geometry-backed classification with Flowing Circuit as honest mixed fallback
+  let archetype = 'Flowing Circuit';
+  if (directionChanges >= 3 && cornerCount >= 4) {
+    archetype = 'Chicane Sprint';
+  } else if (straightRatio >= 0.48 && tightCornerCount <= 2 && directionChanges <= 2) {
+    archetype = 'Speedway';
+  } else if (tightCornerCount >= 3 || (straightRatio < 0.28 && avgCurvature >= 0.011)) {
+    archetype = 'Technical Circuit';
+  }
+
+  return {
+    archetype,
+    description: TRACK_IDENTITY_DESCRIPTIONS[archetype],
+    length,
+    straightRatio,
+    avgCurvature,
+    maxCurvature: maxAbsK,
+    cornerCount,
+    tightCornerCount,
+    directionChanges,
+    rampCount: ramps.length,
+    boostCount: boostPads.length,
+  };
+}
+
+/**
+ * Stage 11.1: Lightweight one-shot preview analyzer for validated `worldPoints` on the DRAW screen.
+ * Uses the exact same spline & curvature sampling as buildTrack without creating any Three.js meshes.
+ * @param {THREE.Vector3[]} worldPoints
+ */
+export function analyzePreparedTrack(worldPoints) {
+  if (!worldPoints || worldPoints.length < 4) {
+    return analyzeTrackCharacteristics(new Float32Array(0), 0);
+  }
+  const curve = new THREE.CatmullRomCurve3(worldPoints, true, 'catmullrom', 0.5);
+  const length = curve.getLength();
+  const segCount = CONFIG.trackSamples;
+  const spaced = curve.getSpacedPoints(segCount);
+
+  const sampleTanX = new Float32Array(segCount);
+  const sampleTanZ = new Float32Array(segCount);
+  for (let i = 0; i < segCount; i += 1) {
+    const prev = spaced[(i - 1 + segCount) % segCount];
+    const next = spaced[(i + 1) % segCount];
+    const tx = next.x - prev.x;
+    const tz = next.z - prev.z;
+    const tLen = Math.hypot(tx, tz) || 1;
+    sampleTanX[i] = tx / tLen;
+    sampleTanZ[i] = tz / tLen;
+  }
+
+  const rawCurvature = new Float32Array(segCount);
+  const sampleCurvature = new Float32Array(segCount);
+  const curvSpanDist = Math.max(1e-4, 2 * (length / segCount));
+  for (let i = 0; i < segCount; i += 1) {
+    const prevIdx = (i - 1 + segCount) % segCount;
+    const nextIdx = (i + 1) % segCount;
+    const cross = sampleTanX[prevIdx] * sampleTanZ[nextIdx] - sampleTanZ[prevIdx] * sampleTanX[nextIdx];
+    const dot = sampleTanX[prevIdx] * sampleTanX[nextIdx] + sampleTanZ[prevIdx] * sampleTanZ[nextIdx];
+    rawCurvature[i] = Math.atan2(cross, dot) / curvSpanDist;
+  }
+  for (let i = 0; i < segCount; i += 1) {
+    const prevIdx = (i - 1 + segCount) % segCount;
+    const nextIdx = (i + 1) % segCount;
+    sampleCurvature[i] = rawCurvature[prevIdx] * 0.25 + rawCurvature[i] * 0.5 + rawCurvature[nextIdx] * 0.25;
+  }
+
+  return analyzeTrackCharacteristics(sampleCurvature, length);
+}
+
 /**
  * Build the complete 3D track (spline, road ribbon, curbs, start strip, ground plane).
  * @param {Array<{ x: number, y?: number, z?: number }>} points2D
@@ -1542,13 +1911,32 @@ export function buildTrack(points2D, options = {}) {
     distances[i + 1] = distances[i] + Math.hypot(stepNext.x - curr.x, stepNext.z - curr.z);
   }
 
-  // Textures (all procedural 512/256 power-of-2)
-  const asphaltTex = createAsphaltTexture();
+  // Stage 8.1: Precompute lightly-smoothed signed curvature (rad / world unit; + = right turn, - = left turn)
+  const rawCurvature = new Float32Array(segCount);
+  const sampleCurvature = new Float32Array(segCount);
+  const curvSpanDist = Math.max(1e-4, 2 * (length / segCount));
+  for (let i = 0; i < segCount; i += 1) {
+    const prevIdx = (i - 1 + segCount) % segCount;
+    const nextIdx = (i + 1) % segCount;
+    const cross = sampleTanX[prevIdx] * sampleTanZ[nextIdx] - sampleTanZ[prevIdx] * sampleTanX[nextIdx];
+    const dot = sampleTanX[prevIdx] * sampleTanX[nextIdx] + sampleTanZ[prevIdx] * sampleTanZ[nextIdx];
+    rawCurvature[i] = Math.atan2(cross, dot) / curvSpanDist;
+  }
+  for (let i = 0; i < segCount; i += 1) {
+    const prevIdx = (i - 1 + segCount) % segCount;
+    const nextIdx = (i + 1) % segCount;
+    sampleCurvature[i] = rawCurvature[prevIdx] * 0.25 + rawCurvature[i] * 0.5 + rawCurvature[nextIdx] * 0.25;
+  }
+
+  // Textures: use cached Stage 4.2.7 512x512 world textures if ready, with instant procedural fallback
+  const fallbackAsphaltTex = _sharedRoadTex ? null : createAsphaltTexture();
+  const asphaltTex = _sharedRoadTex || fallbackAsphaltTex;
   const curbTex = createCurbTexture();
-  const grassTex = createGrassTexture();
+  const fallbackGrassTex = _sharedGrassTex ? null : createGrassTexture();
+  const grassTex = _sharedGrassTex || fallbackGrassTex;
   const startLineTex = createStartLineTexture();
 
-  // 1. Road ribbon (flat BufferGeometry)
+  // 1. Road ribbon (flat BufferGeometry; 28u tile length aligns dashed center markings cleanly)
   const roadGeo = buildRibbonGeometry(
     spaced,
     laterals,
@@ -1556,9 +1944,16 @@ export function buildTrack(points2D, options = {}) {
     roadHalfWidth,
     -roadHalfWidth,
     0.02,
-    20,
+    28,
   );
-  const roadMat = new THREE.MeshLambertMaterial({ map: asphaltTex });
+  const roadMat = new THREE.MeshLambertMaterial({
+    map: asphaltTex,
+    emissive: _sharedRoadTex ? 0x161a22 : 0x000000,
+    emissiveIntensity: 0.28,
+  });
+  if (_sharedRoadTex) {
+    roadMat.color.setRGB(1.24, 1.26, 1.30);
+  }
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
 
   // 2. Red/white curbs on both edges (merged into 1 mesh = 1 draw call)
@@ -1609,11 +2004,83 @@ export function buildTrack(points2D, options = {}) {
   const boostPadTex = boostPads.length > 0 ? createBoostPadTexture() : null;
   const boostPadsMesh = boostPads.length > 0 ? buildBoostPadsMesh(boostPads, curve, boostPadTex) : null;
 
-  // 7. Sunlit meadow grass ground plane
+  // Stage 11: Internal measurable track characteristics profile (zero extra spline queries)
+  const profile = analyzeTrackCharacteristics(sampleCurvature, length, ramps, boostPads);
+
+  // 7. Ground terrain plane (Phase 4.5.2C: neutral luminance base tinted cleanly per environment)
   const groundGeo = new THREE.PlaneGeometry(CONFIG.groundSize, CONFIG.groundSize);
   groundGeo.rotateX(-Math.PI / 2);
-  const groundMat = new THREE.MeshLambertMaterial({ map: grassTex });
+  const groundMat = new THREE.MeshLambertMaterial({
+    map: grassTex,
+    color: 0xffffff,
+    emissive: 0x203c18,
+    emissiveIntensity: 0.30,
+  });
+  groundMat.color.setRGB(0.52, 0.84, 0.32);
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
+
+  let isDisposed = false;
+  let activeEnv = null;
+  let hasActiveCycleFrame = false;
+
+  function applyRoadAndGroundLook(env) {
+    const rRgb = env && env.road ? env.road.rgb : [1.24, 1.26, 1.30];
+    const rEm = env && env.road ? env.road.emissive : 0x161a22;
+    const rEmInt = env && env.road ? env.road.emissiveIntensity : 0.28;
+    const gRgb = env && env.ground ? env.ground.rgb : [0.52, 0.84, 0.32];
+    const gEm = env && env.ground ? env.ground.emissive : 0x203c18;
+    const gEmInt = env && env.ground ? env.ground.emissiveIntensity : 0.30;
+
+    if (roadMat.map === _sharedRoadTex || env) {
+      roadMat.color.setRGB(rRgb[0], rRgb[1], rRgb[2]);
+      roadMat.emissive.setHex(rEm);
+      roadMat.emissiveIntensity = rEmInt;
+      roadMat.needsUpdate = true;
+    }
+    groundMat.color.setRGB(gRgb[0], gRgb[1], gRgb[2]);
+    groundMat.emissive.setHex(gEm);
+    groundMat.emissiveIntensity = gEmInt;
+    groundMat.needsUpdate = true;
+  }
+
+  function applyEnvironment(env) {
+    activeEnv = env || null;
+    hasActiveCycleFrame = false;
+    trackApi.environment = activeEnv;
+    applyRoadAndGroundLook(activeEnv);
+  }
+
+  /**
+   * Phase 4.5.2E: Zero-allocation uniform update during Day -> Sunset -> Twilight -> Night cycle.
+   * Updates .color / .emissive / .emissiveIntensity without triggering shader recompilation.
+   */
+  function applyEnvironmentFrame(frame) {
+    if (!frame || isDisposed) return;
+    hasActiveCycleFrame = true;
+    roadMat.color.setRGB(frame.roadRgb[0], frame.roadRgb[1], frame.roadRgb[2]);
+    roadMat.emissive.setRGB(frame.roadEmissiveRgb[0], frame.roadEmissiveRgb[1], frame.roadEmissiveRgb[2]);
+    roadMat.emissiveIntensity = frame.roadEmissiveIntensity;
+    groundMat.color.setRGB(frame.groundRgb[0], frame.groundRgb[1], frame.groundRgb[2]);
+    groundMat.emissive.setRGB(frame.groundEmissiveRgb[0], frame.groundEmissiveRgb[1], frame.groundEmissiveRgb[2]);
+    groundMat.emissiveIntensity = frame.groundEmissiveIntensity;
+  }
+
+  if (!_sharedRoadTex || !_sharedGrassTex) {
+    loadSharedWorldTextures().then((loaded) => {
+      if (isDisposed) return;
+      if (loaded.road && roadMat.map !== loaded.road) {
+        roadMat.map = loaded.road;
+        roadMat.needsUpdate = true;
+      }
+      if (loaded.grass && groundMat.map !== loaded.grass) {
+        groundMat.map = loaded.grass;
+        groundMat.needsUpdate = true;
+      }
+      if (!hasActiveCycleFrame) {
+        applyRoadAndGroundLook(activeEnv);
+      }
+    });
+  }
 
   const group = new THREE.Group();
   group.add(groundMesh, roadMesh, curbsMesh, startMesh, archMesh);
@@ -1636,17 +2103,20 @@ export function buildTrack(points2D, options = {}) {
 
   /**
    * Write unit XZ forward tangent at spline parameter t into pre-allocated `out`.
+   * Stage 12: O(1) linear interpolation of precomputed sampleTanX/sampleTanZ (zero binary searches).
    */
   function getTangentAt(t, out) {
-    const wt = wrapT(t);
-    const eps = 0.001;
-    curve.getPointAt(wrapT(wt - eps), _tmpP0);
-    curve.getPointAt(wrapT(wt + eps), _tmpP1);
-    out.set(_tmpP1.x - _tmpP0.x, 0, _tmpP1.z - _tmpP0.z);
-    if (out.lengthSq() < 1e-8) {
+    const f = wrapT(t) * segCount;
+    const i0 = Math.floor(f) % segCount;
+    const i1 = (i0 + 1) % segCount;
+    const frac = f - Math.floor(f);
+    const tx = sampleTanX[i0] + (sampleTanX[i1] - sampleTanX[i0]) * frac;
+    const tz = sampleTanZ[i0] + (sampleTanZ[i1] - sampleTanZ[i0]) * frac;
+    const len = Math.hypot(tx, tz);
+    if (len < 1e-6) {
       out.set(0, 0, -1);
     } else {
-      out.normalize();
+      out.set(tx / len, 0, tz / len);
     }
     return out;
   }
@@ -1657,11 +2127,6 @@ export function buildTrack(points2D, options = {}) {
   function getLateralAt(t, out) {
     getTangentAt(t, _tmpTan);
     out.set(-_tmpTan.z, 0, _tmpTan.x);
-    if (out.lengthSq() < 1e-8) {
-      out.set(1, 0, 0);
-    } else {
-      out.normalize();
-    }
     return out;
   }
 
@@ -1801,9 +2266,10 @@ export function buildTrack(points2D, options = {}) {
   }
 
   function dispose() {
+    isDisposed = true;
     roadGeo.dispose();
     roadMat.dispose();
-    asphaltTex.dispose();
+    if (fallbackAsphaltTex) fallbackAsphaltTex.dispose();
 
     curbsGeo.dispose();
     curbsMat.dispose();
@@ -1831,10 +2297,22 @@ export function buildTrack(points2D, options = {}) {
 
     groundGeo.dispose();
     groundMat.dispose();
-    grassTex.dispose();
+    if (fallbackGrassTex) fallbackGrassTex.dispose();
   }
 
-  return {
+  /**
+   * Stage 8.1: Zero-allocation signed track curvature query at spline parameter t (rad / world unit).
+   * Positive = right turn (+lateral inside), Negative = left turn (-lateral inside).
+   */
+  function getCurvatureAt(t) {
+    const f = wrapT(t) * segCount;
+    const i0 = Math.floor(f) % segCount;
+    const i1 = (i0 + 1) % segCount;
+    const frac = f - Math.floor(f);
+    return sampleCurvature[i0] + (sampleCurvature[i1] - sampleCurvature[i0]) * frac;
+  }
+
+  const trackApi = {
     curve,
     length,
     roadHalfWidth,
@@ -1842,15 +2320,21 @@ export function buildTrack(points2D, options = {}) {
     archPillars,
     ramps,
     boostPads,
+    profile,
+    environment: null,
     spacedPoints: spaced,
     group,
+    applyEnvironment,
+    applyEnvironmentFrame,
     getPointAt,
     getTangentAt,
     getLateralAt,
+    getCurvatureAt,
     projectPointNear,
     projectPointGlobal,
     sampleRamp,
     sampleBoostPad,
     dispose,
   };
+  return trackApi;
 }

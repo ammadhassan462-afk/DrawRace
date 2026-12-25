@@ -10,68 +10,64 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <!-- STARTUP LOADING SCREEN -->
+<section id="loading-screen" class="screen loading-screen" aria-label="Loading DrawRace">
+  <div class="loading-content">
+    <div class="loading-logo">
+      <div class="logo-lockup">
+        <div class="logo-row logo-row--top">
+          <span class="logo-word logo-word--track">Track</span>
+          <svg class="logo-flag" viewBox="0 0 64 46" aria-hidden="true">
+            <g transform="skewX(-14) translate(8, 2)">
+              <rect x="0" y="0" width="46" height="32" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="4" />
+              <rect x="2" y="2" width="10.5" height="9.5" fill="#122038" />
+              <rect x="23" y="2" width="10.5" height="9.5" fill="#122038" />
+              <rect x="12.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+              <rect x="33.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+              <rect x="2" y="21" width="10.5" height="9" fill="#122038" />
+              <rect x="23" y="21" width="10.5" height="9" fill="#122038" />
+            </g>
+          </svg>
+        </div>
+        <div class="logo-row logo-row--bottom">
+          <span class="logo-word logo-word--racer">Racer</span>
+        </div>
+      </div>
+    </div>
+    <div class="loading-bottom">
+      <div class="loading-row">
+        <div class="loading-badge">DRAW . RACE . WIN!</div>
+        <div class="loading-status" id="loading-status">Starting DrawRace…</div>
+      </div>
+      <div class="loading-indicator">
+        <div class="loading-line"></div>
+      </div>
+    </div>
+  </div>
+  <div class="loading-bottom-overlay"></div>
+</section>
+
+<!-- Mobile portrait orientation guidance overlay -->
+<div id="rotate-overlay" class="rotate-overlay" aria-hidden="true" role="alert">
+  <div class="rotate-content">
+    <div class="rotate-phone">
+      <div class="rotate-screen"></div>
+      <div class="rotate-bar"></div>
+    </div>
+    <div class="rotate-arrow"></div>
+    <h2 class="rotate-title">ROTATE YOUR DEVICE</h2>
+    <p class="rotate-subtitle">Turn your phone sideways to enter the race.</p>
+  </div>
+</div>
+
+<div id="save-notice" class="save-notice hidden" aria-live="polite" role="alert" aria-atomic="true">Progress couldn't be saved. Your progress is available for this session only.</div>
+
     <!-- MENU STATE -->
     <section id="menu-screen" class="screen menu-screen" aria-label="Main Menu">
-      <!-- Swappable backdrop container (Phase 4 replaces this with a 3D car showroom) -->
+      <!-- Phase 4.7.1: Live 3D stylized arcade racing world backdrop -->
       <div id="menu-backdrop" class="menu-backdrop" aria-hidden="true">
-        <svg class="menu-scenery" viewBox="0 0 1280 720" preserveAspectRatio="xMidYMax slice">
-          <!-- Soft daytime clouds -->
-          <g fill="rgba(255,255,255,0.82)">
-            <ellipse cx="190" cy="140" rx="74" ry="26" />
-            <ellipse cx="235" cy="126" rx="52" ry="24" />
-            <ellipse cx="970" cy="165" rx="88" ry="28" />
-            <ellipse cx="1025" cy="148" rx="58" ry="26" />
-            <ellipse cx="760" cy="215" rx="46" ry="16" />
-          </g>
-
-          <!-- Distant flat mountain backdrop -->
-          <polygon points="0,460 170,315 340,430 520,285 690,410 860,265 1060,400 1280,295 1280,500 0,500" fill="#6E9AD8" opacity="0.72" />
-          <polygon points="80,465 250,340 430,455 640,320 820,445 1010,335 1280,450 1280,515 0,515" fill="#5A89CB" opacity="0.6" />
-
-          <!-- Sunlit rolling green hills -->
-          <path d="M0,455 Q240,395 520,445 T1040,425 Q1170,410 1280,440 L1280,560 L0,560 Z" fill="#5DB234" />
-          <path d="M0,485 Q320,445 640,480 T1280,465 L1280,590 L0,590 Z" fill="#6CC03C" />
-
-          <!-- Low-poly stylized pine trees -->
-          <g fill="#2E7D32">
-            <!-- Left cluster -->
-            <polygon points="95,335 55,445 135,445" />
-            <polygon points="95,375 45,480 145,480" fill="#256B29" />
-            <polygon points="185,370 152,460 218,460" />
-            <polygon points="185,405 144,485 226,485" fill="#256B29" />
-            <polygon points="265,400 240,475 290,475" />
-            <!-- Right cluster -->
-            <polygon points="1185,330 1142,450 1228,450" />
-            <polygon points="1185,375 1132,485 1238,485" fill="#256B29" />
-            <polygon points="1075,380 1044,468 1106,468" />
-            <polygon points="995,405 972,475 1018,475" />
-            <!-- Mid-distance pines -->
-            <polygon points="560,405 540,465 580,465" fill="#36883B" />
-            <polygon points="625,412 608,465 642,465" fill="#36883B" />
-          </g>
-
-          <!-- Perspective arcade asphalt road strip -->
-          <polygon points="0,535 1280,505 1280,720 0,720" fill="#686878" />
-          <!-- Top road edge red/white curb -->
-          <polygon points="0,524 1280,494 1280,507 0,537" fill="#FFFFFF" />
-          <g fill="#E53935">
-            <polygon points="0,524 90,522 90,535 0,537" />
-            <polygon points="180,520 270,518 270,531 180,533" />
-            <polygon points="360,516 450,514 450,527 360,529" />
-            <polygon points="540,511 630,509 630,522 540,524" />
-            <polygon points="720,507 810,505 810,518 720,520" />
-            <polygon points="900,503 990,501 990,514 900,516" />
-            <polygon points="1080,499 1170,497 1170,510 1080,512" />
-          </g>
-          <!-- Dashed white center line -->
-          <g fill="rgba(255,255,255,0.75)">
-            <polygon points="70,612 185,607 192,616 74,621" />
-            <polygon points="290,602 415,596 422,605 294,611" />
-            <polygon points="525,591 660,584 666,593 529,600" />
-            <polygon points="775,579 920,572 925,580 778,587" />
-            <polygon points="1030,566 1185,558 1190,566 1034,574" />
-          </g>
-        </svg>
+        <canvas id="menu-world-canvas" class="menu-world-canvas"></canvas>
+        <div class="menu-backdrop-scrim"></div>
       </div>
 
       <div class="menu-layout">
@@ -98,47 +94,70 @@
           </div>
         </header>
 
-        <!-- Right column: Primary Play CTA + Settings & Help -->
+        <!-- Phase 4.7.3: Stylized Arcade + Modern Cinematic right-side menu dock -->
         <nav class="menu-actions" aria-label="Menu Actions">
-          <button id="btn-menu-play" class="btn btn--cta-yellow menu-btn-play" type="button">
+          <button id="btn-menu-play" class="btn btn--cta-yellow menu-btn-play touch-hit-area" type="button">
             <img class="btn-icon btn-icon--dark" src="./assets/ui/play.svg" alt="" aria-hidden="true" />
             <span>Play</span>
           </button>
 
-          <button id="btn-menu-settings" class="btn btn--primary menu-btn-sub" type="button">
-            <svg
-              class="btn-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
-            </svg>
-            <span>Settings</span>
+          <button id="btn-menu-profile" class="btn menu-btn-garage touch-hit-area" type="button">
+            <span class="menu-btn-garage-main">
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M5 16l-1 4h16l-1-4" />
+                <path d="M3 12l2-5h14l2 5" />
+                <rect x="3" y="12" width="18" height="4" rx="1" />
+              </svg>
+              <span class="menu-btn-garage-label">Garage</span>
+            </span>
+            <span id="menu-level-pill" class="menu-level-pill">Lv. 1</span>
           </button>
 
-          <button id="btn-menu-help" class="btn btn--primary menu-btn-sub" type="button">
-            <svg
-              class="btn-icon"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2.4"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <circle cx="12" cy="12" r="10" />
-              <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
-              <line x1="12" y1="17" x2="12.01" y2="17" />
-            </svg>
-            <span>Help</span>
-          </button>
+          <div class="menu-utility-row">
+            <button id="btn-menu-settings" class="btn menu-btn-util touch-hit-area" type="button">
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="3" />
+                <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z" />
+              </svg>
+              <span>Settings</span>
+            </button>
+
+            <button id="btn-menu-help" class="btn menu-btn-util touch-hit-area" type="button">
+              <svg
+                class="btn-icon"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2.2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="10" />
+                <path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" />
+                <line x1="12" y1="17" x2="12.01" y2="17" />
+              </svg>
+              <span>Help</span>
+            </button>
+          </div>
         </nav>
 
         <!-- Bottom-left tagline pill -->
@@ -156,12 +175,92 @@
         </div>
       </div>
 
+      <!-- Full-Screen Arcade Vehicle Showroom (Phase 4.4.5) -->
+      <section id="modal-profile" class="showroom-screen" role="dialog" aria-modal="true" aria-labelledby="profile-title" hidden>
+        <div class="showroom-frame">
+          <!-- Full-bleed 3D Hero Stage -->
+          <canvas id="garage-preview-canvas" class="showroom-canvas" width="1280" height="720" aria-label="Selected Car 3D Showroom"></canvas>
+
+          <!-- Top Bar: Back on Left + Title, Compact Driver Info on Right -->
+          <header class="showroom-topbar">
+            <div class="showroom-top-left">
+              <button class="showroom-back-btn" type="button" data-close-modal aria-label="Back to Main Menu">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polyline points="15 18 9 12 15 6" />
+                </svg>
+                <span>Back</span>
+              </button>
+              <h2 id="profile-title" class="showroom-title">GARAGE</h2>
+            </div>
+
+            <div class="showroom-top-right">
+              <span id="profile-level-badge" class="showroom-level-pill">Level 1</span>
+              <div class="showroom-xp-wrap">
+                <div class="showroom-xp-track" aria-hidden="true">
+                  <div id="profile-xp-fill" class="xp-bar-fill" style="width: 0%"></div>
+                </div>
+                <span id="profile-xp-text" class="showroom-xp-text">0 / 500 XP</span>
+              </div>
+              <div class="showroom-driver-meta">
+                <span><strong id="profile-races">0</strong> Races</span>
+                <span><strong id="profile-wins">0</strong> Wins</span>
+                <span hidden><strong id="profile-podiums">0</strong></span>
+                <span>Best <strong id="profile-best-lap">--:--.--</strong></span>
+              </div>
+            </div>
+          </header>
+
+          <!-- Sleek Right-Side Vehicle Specs, Paint & Equip HUD -->
+          <aside class="showroom-spec-panel">
+            <div class="showroom-spec-head">
+              <span id="garage-car-class" class="showroom-class-pill">Street</span>
+              <span id="garage-car-status" class="garage-car-status">Equipped</span>
+            </div>
+            <div class="showroom-name-block">
+              <strong id="garage-car-name" class="showroom-car-name">Strada Coupe</strong>
+              <p id="garage-car-tagline" class="showroom-car-tagline">Balanced street coupe built for clean apexes</p>
+            </div>
+
+            <div class="garage-stat-bars">
+              <div class="garage-stat-row"><span>Speed</span><div class="garage-bar"><div id="stat-bar-speed" class="garage-bar-fill" style="width:74%"></div></div></div>
+              <div class="garage-stat-row"><span>Accel</span><div class="garage-bar"><div id="stat-bar-accel" class="garage-bar-fill" style="width:74%"></div></div></div>
+              <div class="garage-stat-row"><span>Handling</span><div class="garage-bar"><div id="stat-bar-handling" class="garage-bar-fill" style="width:76%"></div></div></div>
+              <div class="garage-stat-row"><span>Grip</span><div class="garage-bar"><div id="stat-bar-grip" class="garage-bar-fill" style="width:76%"></div></div></div>
+              <div class="garage-stat-row"><span>Boost</span><div class="garage-bar"><div id="stat-bar-boost" class="garage-bar-fill" style="width:74%"></div></div></div>
+            </div>
+
+            <div class="showroom-paint-section">
+              <div class="showroom-paint-head">
+                <span class="garage-paint-label">Paint</span>
+                <span id="garage-unlock-count" class="garage-paint-count">1 / 3</span>
+              </div>
+              <div id="garage-livery-grid" class="showroom-paint-swatches" role="radiogroup" aria-label="Car Paint Liveries"></div>
+            </div>
+
+            <button id="garage-car-select-btn" class="btn btn--cta-yellow showroom-equip-btn" type="button">Equipped</button>
+          </aside>
+
+          <!-- Full-Width Bottom Vehicle Selector Strip -->
+          <footer id="showroom-bottom-bar" class="showroom-bottom-bar">
+            <div class="showroom-strip-inner">
+              <button id="garage-prev-car" class="showroom-arrow-btn touch-hit-area" type="button" aria-label="Previous car">&#8249;</button>
+              <div id="garage-carousel-dots" class="showroom-carousel-strip" role="tablist" aria-label="Vehicle Roster Carousel"></div>
+              <button id="garage-next-car" class="showroom-arrow-btn touch-hit-area" type="button" aria-label="Next car">&#8250;</button>
+            </div>
+            <div class="showroom-strip-meta">
+              <span class="showroom-orbit-hint">Drag car to rotate &bull; Arrows or scroll to browse</span>
+              <span id="garage-vehicle-count" class="showroom-counter">1 / 11</span>
+            </div>
+          </footer>
+        </div>
+      </section>
+
       <!-- Settings Modal -->
       <div id="modal-settings" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="settings-title" hidden>
         <div class="modal-card">
           <h2 id="settings-title" class="modal-title">Settings</h2>
           <div class="modal-body">
-            <button id="btn-sound-toggle" class="btn btn--primary btn--sound" type="button" aria-pressed="true">
+            <button id="btn-sound-toggle" class="btn btn--primary btn--sound touch-hit-area" type="button" aria-pressed="true">
               <img id="icon-sound-on" class="btn-icon btn-icon--white" src="./assets/ui/volume-2.svg" alt="" aria-hidden="true" />
               <svg
                 id="icon-sound-off"
@@ -179,9 +278,51 @@
                 <line x1="23" y1="9" x2="17" y2="15" />
                 <line x1="17" y1="9" x2="23" y2="15" />
               </svg>
-              <span id="sound-state-label">Sound: ON</span>
-            </button>
-            <p class="modal-note">Preference is saved automatically. Audio effects arrive in Phase 4.</p>
+<span id="sound-state-label">Sound: ON</span>
+              </button>
+
+              <!-- Haptics toggle (only shown on supported devices) -->
+              <button id="btn-haptics-toggle" class="btn btn--primary btn--sound touch-hit-area" type="button" aria-pressed="true" hidden>
+                <span id="haptics-state-label">Haptics: ON</span>
+              </button>
+
+              <div id="settings-volume-group" class="settings-volumes">
+              <div class="volume-control">
+                <div class="volume-header">
+                  <label class="volume-label" for="slider-music-volume">Music Volume</label>
+                  <span id="music-volume-value" class="volume-value">65%</span>
+                </div>
+                <input
+                  id="slider-music-volume"
+                  class="volume-slider touch-hit-area"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="65"
+                  aria-label="Music Volume"
+                />
+              </div>
+
+              <div class="volume-control">
+                <div class="volume-header">
+                  <label class="volume-label" for="slider-sfx-volume">Sound Effects</label>
+                  <span id="sfx-volume-value" class="volume-value">100%</span>
+                </div>
+                <input
+                  id="slider-sfx-volume"
+                  class="volume-slider touch-hit-area"
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="100"
+                  aria-label="Sound Effects Volume"
+                />
+              </div>
+            </div>
+
+            <p class="modal-note">Audio preferences are saved automatically.</p>
           </div>
           <div class="modal-footer">
             <button class="btn btn--secondary modal-close-btn" type="button" data-close-modal>Close</button>
@@ -201,7 +342,7 @@
             </ol>
             <div class="help-controls">
               <p><strong>Mobile:</strong> Bottom-left arrows to steer; bottom-right Gas &amp; Brake/Reverse pedals.</p>
-              <p><strong>Desktop:</strong> <code>W</code>/<code>&uarr;</code> Gas, <code>S</code>/<code>&darr;</code> Brake/Reverse, <code>A</code>/<code>D</code> or <code>&larr;</code>/<code>&rarr;</code> Steer, <code>C</code> Camera.</p>
+              <p><strong>Desktop:</strong> <code>WASD</code> / <code>Arrows</code> Drive, <code>Space</code> Drift, <code>C</code> Camera.</p>
             </div>
           </div>
           <div class="modal-footer">
@@ -211,65 +352,198 @@
       </div>
     </section>
 
-    <!-- DRAW STATE -->
-    <main id="draw-screen" class="screen" hidden>
-      <canvas id="draw-canvas" aria-label="Track drawing pad"></canvas>
-
-      <header class="draw-hud draw-hud--top">
-        <button id="btn-draw-back" class="btn btn--secondary btn--back" type="button" aria-label="Back to Menu">
-          &larr; Menu
+    <!-- RACE SETUP STATE -->
+    <section id="race-setup-screen" class="screen race-setup-screen" aria-label="Race Setup" hidden>
+      <header class="race-setup-header">
+        <img class="race-setup-scenery" src="./assets/images/loading-bg.webp" alt="" aria-hidden="true" decoding="async">
+        <button id="btn-race-setup-back" class="btn btn--secondary race-setup-btn-back touch-hit-area" type="button" aria-label="Back to Main Menu">
+          <svg class="race-setup-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span>Back</span>
         </button>
-        <div class="draw-prompt-wrap">
-          <p id="draw-prompt" class="draw-prompt">Draw a closed loop track</p>
-          <p id="draw-hint" class="draw-hint" aria-live="polite"></p>
+        <div class="race-setup-title-wrap">
+          <h1 class="race-setup-title">RACE SETUP</h1>
+          <svg class="race-setup-checkered" viewBox="0 0 24 24" aria-hidden="true">
+            <defs>
+              <pattern id="race-setup-checkers" width="4" height="4" patternUnits="userSpaceOnUse">
+                <rect width="2" height="2" fill="#FFFFFF"/>
+                <rect x="2" y="2" width="2" height="2" fill="#FFFFFF"/>
+              </pattern>
+            </defs>
+            <path d="M5 3v18" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M5 4h14l-3 4 3 4H5z" fill="url(#race-setup-checkers)" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"/>
+          </svg>
         </div>
+        <div class="race-setup-spacer"></div>
       </header>
 
-      <footer class="draw-hud draw-hud--bottom">
-        <button id="btn-clear" class="btn btn--secondary" type="button">
-          <svg
-            class="btn-icon"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2.2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M3 6h18" />
-            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
-            <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-            <line x1="10" y1="11" x2="10" y2="17" />
-            <line x1="14" y1="11" x2="14" y2="17" />
+      <div class="race-setup-main">
+        <!-- World Selection -->
+        <div class="race-setup-section race-setup-section--worlds">
+          <div class="race-setup-section-label">SELECT WORLD</div>
+          <div id="race-setup-world-grid" class="race-setup-world-grid" role="radiogroup" aria-labelledby="race-setup-world-label" aria-label="Select World"></div>
+        </div>
+
+        <!-- Vehicle Showcase -->
+        <aside class="race-setup-vehicle-preview">
+          <div class="race-setup-vehicle-header">
+            <span class="race-setup-vehicle-label">VEHICLE</span>
+            <div class="race-setup-vehicle-accent" id="race-setup-vehicle-accent"></div>
+          </div>
+          <div class="race-setup-vehicle-silhouette-wrap">
+            <img class="race-setup-vehicle-silhouette" id="race-setup-vehicle-silhouette" alt="" decoding="async">
+          </div>
+          <div class="race-setup-vehicle-name" id="race-setup-vehicle-name">Strada Coupe</div>
+          <div class="race-setup-vehicle-class" id="race-setup-vehicle-class">Street</div>
+          <div class="race-setup-stat-grid">
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Speed</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-speed"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Accel</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-accel"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Handling</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-handling"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Grip</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-grip"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Boost</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-boost"></div></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Controls: Difficulty, Laps, Time of Day -->
+      <div class="race-setup-controls">
+        <div class="race-setup-panel race-setup-panel--difficulty">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">DIFFICULTY</span>
+          </div>
+          <div id="race-setup-difficulty-grid" class="race-setup-difficulty-grid" role="radiogroup" aria-labelledby="race-setup-difficulty-label" aria-label="Select Difficulty"></div>
+        </div>
+
+        <div class="race-setup-panel race-setup-panel--laps">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">LAPS</span>
+          </div>
+          <div id="race-setup-lap-grid" class="race-setup-lap-grid" role="radiogroup" aria-labelledby="race-setup-laps-label" aria-label="Select Laps"></div>
+        </div>
+
+        <div class="race-setup-panel race-setup-panel--time">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">TIME OF DAY</span>
+          </div>
+          <div id="race-setup-time-grid" class="race-setup-time-grid" role="radiogroup" aria-labelledby="race-setup-time-label" aria-label="Select Time of Day"></div>
+        </div>
+      </div>
+
+      <footer class="race-setup-footer">
+        <img class="race-setup-track-scenery" src="./assets/images/loading-bg.webp" alt="" aria-hidden="true" decoding="async">
+        <button id="btn-race-setup-continue" class="btn btn--cta-yellow race-setup-btn-continue touch-hit-area" type="button">
+          <span>Continue</span>
+          <svg class="race-setup-continue-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 5 16 12 9 19" />
           </svg>
-          <span>Clear</span>
+        </button>
+      </footer>
+    </section>
+
+    <!-- DRAW STATE -->
+    <main id="draw-screen" class="screen draw-screen" hidden>
+      <header class="draw-hud draw-hud--top">
+        <button id="btn-draw-back" class="btn btn--secondary btn--back draw-menu-btn" type="button" aria-label="Back to Menu">
+          <svg class="draw-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span>Menu</span>
         </button>
 
-        <button id="btn-race" class="btn btn--primary" type="button" disabled>
-          <svg
-            class="btn-icon btn-icon--flags"
-            viewBox="0 0 28 24"
-            fill="none"
-            aria-hidden="true"
-          >
-            <line x1="18" y1="21" x2="9" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
-            <g transform="translate(8.5, 4.5) rotate(-28)">
-              <rect x="-8" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
-              <rect x="-8" y="0" width="2.6" height="3" fill="#0848A8" />
-              <rect x="-2.7" y="0" width="2.7" height="3" fill="#0848A8" />
-              <rect x="-5.4" y="3" width="2.7" height="3" fill="#0848A8" />
-            </g>
-            <line x1="10" y1="21" x2="19" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
-            <g transform="translate(19.5, 4.5) rotate(28)">
-              <rect x="0" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
-              <rect x="0" y="0" width="2.6" height="3" fill="#0848A8" />
-              <rect x="5.3" y="0" width="2.7" height="3" fill="#0848A8" />
-              <rect x="2.6" y="3" width="2.7" height="3" fill="#0848A8" />
-            </g>
-          </svg>
-          <span>Race!</span>
-        </button>
+        <div class="draw-prompt-wrap">
+          <h1 id="draw-prompt" class="draw-prompt">
+            DRAW A <span class="draw-prompt-accent">CLOSED LOOP</span> TRACK
+          </h1>
+          <p class="draw-subtitle">Your race depends on how you draw it</p>
+          <p id="draw-hint" class="draw-hint" aria-live="polite"></p>
+        </div>
+
+        <p class="draw-side-note" aria-hidden="true">
+          SMOOTH CORNERS CARRY<br />MORE SPEED
+        </p>
+      </header>
+
+      <div class="draw-canvas-stage">
+        <div class="draw-canvas-frame">
+          <canvas id="draw-canvas" aria-label="Track drawing pad"></canvas>
+
+          <!-- Stage 11.1: Compact Track Identity preview (shown when drawn loop is valid; never blocks drawing) -->
+          <div id="track-preview-bar" class="track-preview-bar" aria-live="polite" hidden>
+            <div class="track-preview-top">
+              <strong id="track-preview-identity" class="track-preview-identity">Speedway</strong>
+              <span id="track-preview-meta" class="track-preview-meta">1,200m &middot; 4 Corners</span>
+            </div>
+            <p id="track-preview-desc" class="track-preview-desc">Long straights. Maximum speed opportunities.</p>
+          </div>
+        </div>
+      </div>
+
+      <footer class="draw-hud draw-hud--bottom">
+        <div class="draw-setup-row draw-setup-row--actions">
+          <button id="btn-clear" class="btn btn--secondary draw-btn-clear" type="button">
+            <svg
+              class="btn-icon"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2.2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M3 6h18" />
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6" />
+              <path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+              <line x1="10" y1="11" x2="10" y2="17" />
+              <line x1="14" y1="11" x2="14" y2="17" />
+            </svg>
+            <span>Clear</span>
+          </button>
+
+          <button id="btn-race" class="btn btn--primary draw-btn-race" type="button" disabled>
+            <svg
+              class="btn-icon btn-icon--flags"
+              viewBox="0 0 28 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <line x1="18" y1="21" x2="9" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              <g transform="translate(8.5, 4.5) rotate(-28)">
+                <rect x="-8" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
+                <rect x="-8" y="0" width="2.6" height="3" fill="#2A0B5E" />
+                <rect x="-2.7" y="0" width="2.7" height="3" fill="#2A0B5E" />
+                <rect x="-5.4" y="3" width="2.7" height="3" fill="#2A0B5E" />
+              </g>
+              <line x1="10" y1="21" x2="19" y2="5" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" />
+              <g transform="translate(19.5, 4.5) rotate(28)">
+                <rect x="0" y="0" width="8" height="6" rx="0.8" fill="currentColor" />
+                <rect x="0" y="0" width="2.6" height="3" fill="#2A0B5E" />
+                <rect x="5.3" y="0" width="2.7" height="3" fill="#2A0B5E" />
+                <rect x="2.6" y="3" width="2.7" height="3" fill="#2A0B5E" />
+              </g>
+            </svg>
+            <span>Race!</span>
+            <span class="draw-race-chevrons" aria-hidden="true">&raquo;</span>
+          </button>
+        </div>
       </footer>
     </main>
 
@@ -327,7 +601,7 @@
         <div class="race-hud-left">
           <button
             id="btn-race-exit"
-            class="race-icon-btn"
+            class="race-icon-btn touch-hit-area"
             type="button"
             aria-label="Exit to Draw Track"
             title="Exit to Draw Track"
@@ -340,11 +614,12 @@
 
           <div id="hud-lap-pill" class="hud-pill hud-pill--lap">
             <span class="hud-pill-label">LAP</span>
-            <span class="hud-pill-val"><span id="hud-lap-num" class="hud-accent">1</span>/3</span>
+            <span class="hud-pill-val"><span id="hud-lap-num" class="hud-accent">1</span>/<span id="hud-lap-total">3</span></span>
           </div>
         </div>
 
         <div id="hud-minimap-wrap" class="minimap-wrap" aria-hidden="true">
+          <span class="minimap-north">N</span>
           <canvas id="minimap-canvas" class="minimap-canvas"></canvas>
         </div>
 
@@ -375,17 +650,26 @@
               <circle cx="12" cy="13" r="3" />
             </svg>
             <span id="camera-mode-label" class="race-cam-label">CHASE</span>
+            <kbd class="hud-keycap hud-keycap--cam" aria-hidden="true">C</kbd>
           </button>
         </div>
       </div>
 
-      <!-- COUNTDOWN vertical stack (3 / 2 / 1 / GO!) -->
+      <!-- Motorsport starting gantry & countdown sequence (3 -> 2 -> 1 -> GO!) -->
       <div id="countdown-overlay" class="countdown-overlay" aria-live="assertive" hidden>
-        <div class="countdown-stack">
-          <span id="cd-3" class="cd-step cd-step--3">3</span>
-          <span id="cd-2" class="cd-step cd-step--2">2</span>
-          <span id="cd-1" class="cd-step cd-step--1">1</span>
-          <span id="cd-go" class="cd-step cd-step--go">GO!</span>
+        <div class="countdown-rig">
+          <div class="cd-gantry" aria-hidden="true">
+            <span class="cd-light" data-light="1"></span>
+            <span class="cd-light" data-light="2"></span>
+            <span class="cd-light" data-light="3"></span>
+          </div>
+          <div class="countdown-stage">
+            <div class="cd-streak" aria-hidden="true"></div>
+            <span id="cd-3" class="cd-step cd-step--3">3</span>
+            <span id="cd-2" class="cd-step cd-step--2">2</span>
+            <span id="cd-1" class="cd-step cd-step--1">1</span>
+            <span id="cd-go" class="cd-step cd-step--go">GO!</span>
+          </div>
         </div>
       </div>
 
@@ -399,102 +683,216 @@
         BACK ON TRACK
       </div>
 
+      <!-- Stage 9: Brief celebratory finish-line banner before Results overlay -->
+      <div id="finish-banner" class="finish-banner" aria-live="assertive" hidden>
+        FINISH!
+      </div>
+
       <!-- Bottom-left multi-touch steering buttons (>= 72px each) -->
       <div id="steer-controls" class="steer-controls">
-        <button id="btn-steer-left" class="touch-ctrl steer-btn" type="button" aria-label="Steer Left">
+        <button id="btn-steer-left" class="touch-ctrl steer-btn touch-hit-area" type="button" aria-label="Steer Left">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
-        <button id="btn-steer-right" class="touch-ctrl steer-btn" type="button" aria-label="Steer Right">
+        <button id="btn-steer-right" class="touch-ctrl steer-btn touch-hit-area" type="button" aria-label="Steer Right">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />
           </svg>
         </button>
       </div>
 
-      <!-- Bottom-right cluster: Enlarged Speedometer (left of pedals) + Brake & Gas Pedals (at right edge) -->
+      <!-- Phase 4.6.1: Subtle desktop keyboard controls hint (bottom-center, non-blocking, hidden on mobile/finish) -->
+      <div id="race-controls-hint" class="race-controls-hint" aria-hidden="true">
+        <span class="rc-key">WASD / ARROWS</span> Drive
+        <span class="rc-sep">&middot;</span>
+        <span class="rc-key">SPACE</span> Drift
+        <span class="rc-sep">&middot;</span>
+        <span class="rc-key">C</span> Camera
+      </div>
+
+      <!-- Bottom-right cluster: Motorsport Speedometer + Metallic Brake & Gas Pedals -->
       <div id="race-bottom-right" class="race-bottom-right">
         <div id="hud-speedo" class="speedo" aria-label="Speedometer">
           <svg class="speedo-arc" viewBox="0 0 140 140" aria-hidden="true">
+            <!-- Dark dial outer silver rim + 270 deg track (-135 to +135) + red high-speed boost zone (75%-100%) -->
+            <circle class="speedo-dial-ring" cx="70" cy="70" r="65" />
             <circle class="speedo-track" cx="70" cy="70" r="58" />
+            <circle class="speedo-redzone" cx="70" cy="70" r="58" />
             <circle id="speedo-fill" class="speedo-fill" cx="70" cy="70" r="58" />
+            <g class="speedo-ticks" stroke-linecap="round">
+              <!-- Major & minor graduated ticks across 270 deg (-135 to +135, 45 deg per 40 km/h) -->
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(-135 70 70)" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(-112.5 70 70)" class="tick-minor" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(-90 70 70)" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(-67.5 70 70)" class="tick-minor" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(-45 70 70)" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(-22.5 70 70)" class="tick-minor" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(0 70 70)" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(22.5 70 70)" class="tick-minor" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(45 70 70)" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(67.5 70 70)" class="tick-boost" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(90 70 70)" class="tick-boost" />
+              <line x1="70" y1="13" x2="70" y2="18" transform="rotate(112.5 70 70)" class="tick-boost" />
+              <line x1="70" y1="12" x2="70" y2="20" transform="rotate(135 70 70)" class="tick-boost" />
+            </g>
+            <!-- Static dial speed numerals (0..240 KM/H matching normal top ~180 + boost ~240) -->
+            <g class="speedo-nums" text-anchor="middle" dominant-baseline="central">
+              <text x="38" y="102">0</text>
+              <text x="27" y="70">40</text>
+              <text x="39" y="39">80</text>
+              <text x="70" y="27">120</text>
+              <text x="101" y="39">160</text>
+              <text x="112" y="70" class="num-boost">200</text>
+              <text x="101" y="102" class="num-boost">240</text>
+            </g>
             <g id="speedo-needle" class="speedo-needle">
-              <polygon points="67.5,70 72.5,70 70,18" fill="#F8C808" />
-              <circle cx="70" cy="70" r="5.5" fill="#FFFFFF" />
+              <polygon points="67.2,72 72.8,72 70,17" fill="#F8C808" stroke="#181200" stroke-width="1" stroke-linejoin="round" />
+              <circle cx="70" cy="70" r="6.5" fill="#182030" stroke="#CBD5E1" stroke-width="1.6" />
+              <circle cx="70" cy="70" r="2.6" fill="#F8C808" />
             </g>
           </svg>
           <div class="speedo-readout">
-            <span class="speedo-unit">KM/H</span>
             <span id="speedo-value" class="speedo-value">0</span>
+            <span class="speedo-unit">KM/H</span>
             <span id="speedo-rev" class="speedo-rev" hidden>R</span>
           </div>
         </div>
 
         <div class="pedal-controls">
-          <button id="btn-pedal-brake" class="touch-ctrl pedal-btn pedal-btn--brake" type="button" aria-label="Brake or Reverse">
-            <span class="pedal-label">BRK</span>
-            <span class="pedal-sub">REV</span>
+          <button id="btn-pedal-brake" class="touch-ctrl pedal-btn pedal-btn--brake touch-hit-area" type="button" aria-label="Brake or Reverse">
+            <span class="pedal-tread pedal-tread--brake" aria-hidden="true">
+              <i></i><i></i><i></i><i></i>
+            </span>
+            <span class="pedal-plate">
+              <span class="pedal-label">BRAKE</span>
+            </span>
           </button>
-          <button id="btn-pedal-gas" class="touch-ctrl pedal-btn pedal-btn--gas" type="button" aria-label="Accelerate">
-            <span class="pedal-label">GAS</span>
+          <button id="btn-pedal-gas" class="touch-ctrl pedal-btn pedal-btn--gas touch-hit-area" type="button" aria-label="Accelerate">
+            <span class="pedal-tread pedal-tread--gas" aria-hidden="true">
+              <i></i><i></i><i></i><i></i>
+            </span>
+            <span class="pedal-plate">
+              <span class="pedal-label">GAS</span>
+            </span>
           </button>
         </div>
       </div>
 
-      <!-- FINISH overlay (trophy for top 3, flag for 4th/5th, ribbon, total time, top-3 confetti) -->
+      <!-- FINISH & RESULTS overlay (Stage 9: podium emblem, status/difficulty, standings, stats & controls) -->
       <div id="finish-overlay" class="finish-overlay" role="dialog" aria-modal="true" aria-labelledby="finish-place-text" hidden>
         <canvas id="confetti-canvas" class="confetti-canvas" aria-hidden="true"></canvas>
 
         <div class="finish-card">
-          <!-- Trophy emblem (shown for 1st, 2nd, 3rd) -->
-          <div id="finish-emblem-trophy" class="finish-emblem" aria-hidden="true">
-            <svg viewBox="0 0 120 96" class="finish-trophy-svg">
-              <!-- Laurel arcs -->
-              <path d="M24 72 C12 56, 14 34, 28 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
-              <path d="M96 72 C108 56, 106 34, 92 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
-              <!-- Cup handles -->
-              <path d="M36 22 C20 22, 20 46, 38 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
-              <path d="M84 22 C100 22, 100 46, 82 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
-              <!-- Cup body -->
-              <path d="M36 14 H84 V40 C84 56, 72 64, 60 64 C48 64, 36 56, 36 40 Z" fill="#F8C808" stroke="#B87400" stroke-width="3" />
-              <path d="M44 18 H54 V46 C48 44, 44 38, 44 30 Z" fill="#FFF3A8" opacity="0.6" />
-              <!-- Stem & base -->
-              <rect x="54" y="64" width="12" height="14" fill="#D89200" />
-              <rect x="40" y="78" width="40" height="10" rx="4" fill="#F8B808" stroke="#B87400" stroke-width="2.5" />
-            </svg>
+          <div class="finish-header">
+            <div class="finish-header-left">
+              <!-- Trophy emblem (shown for 1st, 2nd, 3rd) -->
+              <div id="finish-emblem-trophy" class="finish-emblem" aria-hidden="true">
+                <svg viewBox="0 0 120 96" class="finish-trophy-svg">
+                  <path d="M24 72 C12 56, 14 34, 28 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
+                  <path d="M96 72 C108 56, 106 34, 92 22" fill="none" stroke="#F8C808" stroke-width="5" stroke-linecap="round" stroke-dasharray="6 6" />
+                  <path d="M36 22 C20 22, 20 46, 38 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
+                  <path d="M84 22 C100 22, 100 46, 82 48" fill="none" stroke="#D89200" stroke-width="6" stroke-linecap="round" />
+                  <path d="M36 14 H84 V40 C84 56, 72 64, 60 64 C48 64, 36 56, 36 40 Z" fill="#F8C808" stroke="#B87400" stroke-width="3" />
+                  <path d="M44 18 H54 V46 C48 44, 44 38, 44 30 Z" fill="#FFF3A8" opacity="0.6" />
+                  <rect x="54" y="64" width="12" height="14" fill="#D89200" />
+                  <rect x="40" y="78" width="40" height="10" rx="4" fill="#F8B808" stroke="#B87400" stroke-width="2.5" />
+                </svg>
+              </div>
+
+              <!-- Flag emblem (shown for 4th, 5th — no trophy) -->
+              <div id="finish-emblem-flag" class="finish-emblem" aria-hidden="true" hidden>
+                <svg viewBox="0 0 96 84" class="finish-flag-svg">
+                  <line x1="22" y1="76" x2="22" y2="12" stroke="#E8F4FF" stroke-width="5" stroke-linecap="round" />
+                  <rect x="25" y="14" width="56" height="36" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="3" />
+                  <rect x="27" y="16" width="13" height="11" fill="#122038" />
+                  <rect x="53" y="16" width="13" height="11" fill="#122038" />
+                  <rect x="40" y="27" width="13" height="11" fill="#122038" />
+                  <rect x="66" y="27" width="13" height="11" fill="#122038" />
+                  <rect x="27" y="38" width="13" height="10" fill="#122038" />
+                  <rect x="53" y="38" width="13" height="10" fill="#122038" />
+                </svg>
+              </div>
+
+              <div class="finish-title-group">
+                <div class="finish-kicker">
+                  <span id="finish-status-badge" class="finish-badge finish-badge--win">WIN</span>
+                  <span class="finish-kicker-dot" aria-hidden="true">&middot;</span>
+                  <span id="finish-diff-badge" class="finish-badge finish-badge--diff">Medium</span>
+                </div>
+                <div id="finish-ribbon" class="finish-ribbon">
+                  <span id="finish-place-text" class="finish-place-text">1st PLACE!</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="finish-hero-time">
+              <span class="finish-hero-time-label">Total Time</span>
+              <strong id="finish-time-value" class="finish-hero-time-val">00:00.00</strong>
+            </div>
           </div>
 
-          <!-- Flag emblem (shown for 4th, 5th — no trophy) -->
-          <div id="finish-emblem-flag" class="finish-emblem" aria-hidden="true" hidden>
-            <svg viewBox="0 0 96 84" class="finish-flag-svg">
-              <line x1="22" y1="76" x2="22" y2="12" stroke="#E8F4FF" stroke-width="5" stroke-linecap="round" />
-              <rect x="25" y="14" width="56" height="36" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="3" />
-              <rect x="27" y="16" width="13" height="11" fill="#122038" />
-              <rect x="53" y="16" width="13" height="11" fill="#122038" />
-              <rect x="40" y="27" width="13" height="11" fill="#122038" />
-              <rect x="66" y="27" width="13" height="11" fill="#122038" />
-              <rect x="27" y="38" width="13" height="10" fill="#122038" />
-              <rect x="53" y="38" width="13" height="10" fill="#122038" />
-            </svg>
+          <div class="finish-stamp-wrap" aria-live="polite">
+            <div id="finish-stamp" class="finish-stamp finish-stamp--champion">LEGENDARY!</div>
           </div>
 
-          <!-- Placement ribbon (gold for top 3, cool blue-silver for 4th/5th) -->
-          <div id="finish-ribbon" class="finish-ribbon">
-            <span id="finish-place-text" class="finish-place-text">1st PLACE!</span>
+          <div class="finish-body">
+            <!-- Racer Standings -->
+            <div class="finish-section finish-section--standings">
+              <h3 class="finish-section-title">Standings</h3>
+              <ol id="finish-standings-list" class="finish-standings-list"></ol>
+            </div>
+
+            <!-- Measured Race Performance Stats -->
+            <div class="finish-section finish-section--stats">
+              <h3 class="finish-section-title">Performance</h3>
+              <div class="finish-stats-list">
+                <div class="finish-stat-row">
+                  <span class="finish-stat-label">Best Lap</span>
+                  <strong id="finish-best-lap" class="finish-stat-val">--:--.--</strong>
+                </div>
+                <div class="finish-stat-row">
+                  <span class="finish-stat-label">Avg Lap</span>
+                  <strong id="finish-avg-lap" class="finish-stat-val">--:--.--</strong>
+                </div>
+                <div class="finish-stat-row">
+                  <span class="finish-stat-label">Boosts</span>
+                  <strong id="finish-boost-stat" class="finish-stat-val">0 (0.0s)</strong>
+                </div>
+                <div class="finish-stat-row">
+                  <span class="finish-stat-label">Collisions</span>
+                  <strong id="finish-collision-stat" class="finish-stat-val">0</strong>
+                </div>
+                <div class="finish-stat-row">
+                  <span class="finish-stat-label">Recoveries</span>
+                  <strong id="finish-recovery-stat" class="finish-stat-val">0</strong>
+                </div>
+              </div>
+              <div id="finish-lap-splits" class="finish-lap-splits" aria-label="Lap times"></div>
+            </div>
           </div>
 
-          <!-- Total race time -->
-          <div class="finish-time">
-            <svg class="finish-time-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <circle cx="12" cy="13" r="8" />
-              <path d="M12 9v4l2.5 1.5" />
-              <path d="M9 2h6" />
-            </svg>
-            <span>Total Time: <strong id="finish-time-value">00:00.00</strong></span>
+          <!-- Stage 10.1: Clean Race Reward & Level Progression band -->
+          <div id="finish-progression" class="finish-progression">
+            <div class="prog-top-row">
+              <div class="prog-xp-earned">
+                <strong id="finish-xp-earned">+0 XP</strong>
+                <span id="finish-level-up" class="prog-levelup-badge" hidden>LEVEL UP</span>
+              </div>
+              <div id="finish-reward-breakdown" class="prog-breakdown"></div>
+            </div>
+            <div class="prog-bar-row">
+              <span id="finish-level-label" class="prog-level-label">Lv. 1</span>
+              <div class="xp-bar-track xp-bar-track--finish" aria-hidden="true">
+                <div id="finish-xp-fill" class="xp-bar-fill" style="width: 0%"></div>
+              </div>
+              <span id="finish-xp-total" class="prog-xp-total">0 / 500 XP</span>
+              <span id="finish-next-milestone" class="prog-next-milestone"></span>
+            </div>
+            <div id="finish-unlock-callout" class="prog-unlock-callout" hidden></div>
           </div>
 
-          <!-- Actions: Race Again + Draw New Track -->
+          <!-- Actions: Race Again + Draw New Track + Main Menu -->
           <div class="finish-actions">
             <button id="btn-race-again" class="btn btn--primary finish-btn" type="button">
               <svg class="btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -510,6 +908,10 @@
                 <path d="m15 5 4 4" />
               </svg>
               <span>Draw New Track</span>
+            </button>
+
+            <button id="btn-finish-menu" class="btn btn--secondary finish-btn finish-btn--menu" type="button">
+              <span>Main Menu</span>
             </button>
           </div>
         </div>

@@ -12,6 +12,7 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
 - **Visuals:** Track Racer inline SVG/CSS logo top-left, tagline pill (*"Draw • Race • Win!"* with star) bottom-left, `#menu-backdrop` CSS sky + SVG hills/pines/road container (swappable for a 3D car showroom in Phase 4).
 - **Controls (right column, landscape-first):**
   - Large glossy yellow **Play** button → transitions to `DRAW` (which includes a **← Menu** back button).
+  - Glossy blue **Garage** (`Lv. X` pill, Stage 10) → opens Driver Profile & Garage modal showing level, XP bar, races/wins/podiums/best lap, and 8 cosmetic car paint liveries (unlocked automatically via XP levels; saved locally in `trackracer:profile`).
   - Glossy blue **Settings** → opens modal with Sound On/Off toggle saved to `localStorage` (`trackracer:sound`, default on) and **Close** button.
   - Glossy blue **Help** → opens modal with 3-step guide, mobile/desktop controls, and **Close** button.
 - **Out of MVP scope:** player profile, coins/shop, High Scores, Stats, accounts.
@@ -19,7 +20,7 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
 ## 2. `DRAW` — 2D Canvas Mode
 - **Visuals:** fullscreen dark-blue blueprint grid canvas with subtle checkered corner decorations. Top prompt: *"Draw a closed loop track"*.
 - **Input:** single finger or mouse drag draws a glowing neon blue stroke. The loop auto-closes visually on release.
-- **Controls:** `[Clear]` (dark slate-gray button with trash icon) resets the canvas. `[Race!]` (glossy blue button with checkered-flag icon) is enabled only when the track is valid (`>= 12` filtered points, closed loop).
+- **Controls:** `[Clear]` (dark slate-gray button with trash icon) resets the canvas. Difficulty selector (`Easy / Medium / Hard / Elite`) defaults to `Medium`. When valid, a compact **Track Identity** preview (`Speedway` / `Flowing Circuit` / `Technical Circuit` / `Chicane Sprint`, length, corner count, and character description) appears unobtrusively without blocking drawing. `[Race!]` (glossy blue button with checkered-flag icon) is enabled only when the track is valid (`>= 12` filtered points, closed loop).
 - **Transition:** on `[Race!]`, convert 2D canvas coordinates to normalized 3D XZ world coordinates (scaled to `300×300` units), build the 3D road mesh, hide the 2D canvas, show the 3D canvas and HUD.
 
 ## 3. `COUNTDOWN` — 3 seconds
@@ -43,13 +44,14 @@ MENU ──("Play")──▶ DRAW ──("Race!")──▶ COUNTDOWN ──(3 se
   - Bottom-left: multi-touch `<` / `>` steer buttons
   - Bottom-right: enlarged speedometer (`KM/H` + smooth needle + `R` reverse badge) placed directly left of the Brake & Gas pedals.
 
-## 5. `FINISH` — Results Overlay *(Implemented in Phase 3)*
-- **Visuals:** player car coasts down while camera smoothly orbits around it; bots continue driving as ambience.
-- **HUD:**
-  - Golden trophy emblem (top 3) or checkered flag emblem (4th/5th, no trophy).
-  - Placement ribbon (`1st PLACE!`, `2nd PLACE!`, `3rd PLACE!` in gold; `4th PLACE` / `5th PLACE` in cool blue-silver).
-  - Total race time (`Total Time: mm:ss.xx`).
+## 5. `FINISH` — Results Overlay *(Upgraded in Stage 9)*
+- **Finish-Line Moment:** Upon valid 3-lap completion (strictly monotonic, forward crossing), active-race HUD hides immediately, player car coasts smoothly to a stop while the orbit camera sweeps around it, a brief `0.90s` celebratory `FINISH!` banner + spark burst + subtle camera punch plays, and finished AI bots coast smoothly to a halt (excluded from active traffic/collisions).
+- **Results Screen:**
+  - Golden trophy emblem (top 3) or checkered flag emblem (4th/5th, no trophy) + **WIN / PODIUM / FINISHED** status badge + selected **Difficulty** badge (`Easy` / `Medium` / `Hard` / `Elite`) + placement ribbon.
+  - **Standings:** all 5 racers with locked finishing order, color swatch, name (`You` + AI color & personality), completed laps, and finish time / gap to leader (trailing bots update live if they finish after the player).
+  - **Race Stats:** strictly measured Total Time, Best Lap, Avg Lap, Lap Splits (`L1–L3`), Boosts (`count` + duration), Collisions, and Recoveries.
   - Capped 72-particle 2D canvas confetti **for top 3 finishes only** (auto-stops after 4 s, zero per-frame allocations).
-  - Two buttons:
-    - `[Race Again]` (glossy blue) → resets racer state only on the same track and returns to `COUNTDOWN`.
+  - Three guarded action buttons:
+    - `[Race Again]` (glossy blue) → resets all race/tracker/bot state on the same track & difficulty and returns to `COUNTDOWN`.
     - `[Draw New Track]` (glossy light) → disposes all race resources and returns to `DRAW`.
+    - `[Main Menu]` (glossy secondary) → disposes all race resources and returns to `MENU`.

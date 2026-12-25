@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import * as THREE from 'three';
 import { CONFIG } from '../src/config.js';
 import {
@@ -6,12 +7,23 @@ import {
   createCameraDynamicState,
   resetCameraDynamicState,
   stepCameraDynamicMotion,
+  chaseOffsetZForViewport,
+  chaseFovForViewport,
+  isMobileLandscapeViewport,
 } from '../src/cameraRig.js';
+import {
+  applyKeyDown,
+  applyKeyUp,
+  clearKeyboardState,
+  createKeyboardState,
+  resolveDriveInput,
+} from '../src/inputState.js';
 import {
   createPlayerState,
   computeLandingShake,
   computeOffRoadBoundaryLimit,
   computeOffRoadFactor,
+  computeSpeedometerRatio,
   classifyImpactTier,
   classifySurface,
   computeYawRate,
@@ -23,6 +35,7 @@ import {
   resetBotBoostState,
   resetRecoveryState,
   resolveCircleCollision,
+  resolveDriveAudioInputs,
   stepBotBoostPhysics,
   stepBotRampAndAirPhysics,
   stepPlayerPhysics,
@@ -68,7 +81,9 @@ function createCircularTrack(radius = 160) {
 }
 
 let passed = 0;
+let total = 0;
 function runTest(name, fn) {
+  total += 1;
   try {
     fn();
     passed += 1;
@@ -2012,7 +2027,7 @@ runTest('Ramp bugfix: valid diagonal front entry still launches cleanly; diagona
 // 43. STAGE 7.6 — CLOSER CHASE CAMERA & SMOOTH REVERSE ORBIT
 // ---------------------------------------------------------
 runTest('Stage 7.6: chase camera is modestly closer, reverse orbit activates only on sustained reverse & returns smoothly', () => {
-  assert.ok(CONFIG.camera.chase.offset.z < 6.0 && CONFIG.camera.chase.offset.z >= 5.0, `Expected closer chase offset.z (5.0..6.0), got ${CONFIG.camera.chase.offset.z}`);
+  assert.ok(CONFIG.camera.chase.offset.z <= 4.8 && CONFIG.camera.chase.offset.z >= 4.0, `Expected closer Phase 4.4.2 chase offset.z (4.0..4.8), got ${CONFIG.camera.chase.offset.z}`);
   assert.ok(CONFIG.camera.chase.offset.y >= 2.2 && CONFIG.camera.chase.offset.y <= 2.65, `Expected balanced chase offset.y, got ${CONFIG.camera.chase.offset.y}`);
 
   const cam = new THREE.PerspectiveCamera(CONFIG.camera.baseFov, 16 / 9, 0.2, 850);
@@ -2023,7 +2038,7 @@ runTest('Stage 7.6: chase camera is modestly closer, reverse orbit activates onl
   // 1. Forward braking / brief slow reverse tap (< reverseEnterDelay) must NOT flip camera
   p.speed = 12;
   rig.update(dt, p, 'chase');
-  assert.ok(cam.position.z > 4.5, `Normal chase camera must sit behind car (+Z), got z=${cam.position.z.toFixed(2)}`);
+  assert.ok(cam.position.z > 4.0, `Normal chase camera must sit behind car (+Z), got z=${cam.position.z.toFixed(2)}`);
 
   p.speed = -1.2;
   p.isReversing = true;
@@ -2060,7 +2075,7 @@ runTest('Stage 7.6: chase camera is modestly closer, reverse orbit activates onl
   for (let i = 0; i < 120; i += 1) rig.update(dt, p, 'chase');
   assert.equal(rig._dyn.reverseActive, false, 'Forward driving must clear reverseActive');
   assert.ok(rig._dyn.reverseAngle < 0.08, `Reverse angle must return smoothly near 0, got ${rig._dyn.reverseAngle.toFixed(3)}`);
-  assert.ok(cam.position.z > 4.5, `Camera must return behind car (+Z), got z=${cam.position.z.toFixed(2)}`);
+  assert.ok(cam.position.z > 4.0, `Camera must return behind car (+Z), got z=${cam.position.z.toFixed(2)}`);
 
   // 4. Reset immediately clears reverse state & angular velocity
   rig._dyn.reverseActive = true;
@@ -2105,5 +2120,589 @@ runTest('Stage 7.6: hood camera ignores reverse orbit & chase reverse orbit is F
   assert.ok(Math.abs(r30 - r60) < 0.12 && Math.abs(r144 - r60) < 0.08, `Reverse orbit diverged across FPS (30=${r30.toFixed(3)}, 60=${r60.toFixed(3)}, 144=${r144.toFixed(3)})`);
 });
 
-console.log(`\n${passed} / 44 test groups passed.`);
+// ---------------------------------------------------------
+// 45. STAGE 4.1.3C — PROGRESSIVE CORNERING RESISTANCE & DRIFT VIABILITY
+// ---------------------------------------------------------
+runTest('Stage 4.1.3C: cornering resistance scales smoothly from straight -> gentle -> medium -> tight without hurting stationary/low-speed steering or drift', () => {
+  const runTurn = (steer, secs, fps = 60, startSpeed = CONFIG.maxSpeed) => {
+    const dt = 1 / fps;
+    const s = createPlayerState();
+    s.speed = startSpeed;
+    s.vz = -startSpeed;
+    let maxStepDrop = 0;
+    const steps = Math.round(secs * fps);
+    for (let i = 0; i < steps; i += 1) {
+      const prevV = s.speed;
+      stepPlayerPhysics(s, { accel: true, brake: false, steer }, dt, null, proj, false);
+      const drop = prevV - s.speed;
+      if (drop > maxStepDrop) maxStepDrop = drop;
+    }
+    return { s, maxStepDrop };
+  };
+
+  // 1. Straight line: zero cornering resistance, stays at 100% maxSpeed
+  const straight = runTurn(0, 2.0);
+  assert.ok(Math.abs(straight.s.speed - CONFIG.maxSpeed) < 0.05, 'Straight speed must remain at maxSpeed');
+  assert.equal(straight.s.cornerLoad, 0);
+
+  // 2. Stationary / low-speed steering: zero cornering penalty, responsive launch
+  const stationary = createPlayerState();
+  for (let i = 0; i < 30; i += 1) {
+    stepPlayerPhysics(stationary, { accel: false, brake: false, steer: 1 }, 1 / 60, null, proj, false);
+  }
+  assert.equal(stationary.speed, 0);
+  assert.equal(stationary.cornerLoad, 0, 'Stationary steering must not trigger cornerLoad');
+
+  // 3. Gentle corner: minimal speed loss (carries >= 97% speed)
+  const gentle = runTurn(0.35, 2.0);
+  assert.ok(gentle.s.speed >= CONFIG.maxSpeed * 0.97, `Gentle corner lost too much speed: ${gentle.s.speed.toFixed(2)}`);
+
+  // 4. Medium corner: noticeable progressive speed loss (< 95% maxSpeed)
+  const medium = runTurn(0.65, 2.0);
+  assert.ok(
+    medium.s.speed < CONFIG.maxSpeed * 0.95 && medium.s.speed > CONFIG.maxSpeed * 0.80,
+    `Medium corner speed out of expected range: ${medium.s.speed.toFixed(2)}`,
+  );
+
+  // 5. Tight corner: meaningful speed loss (< 82% maxSpeed), progressive (no sudden spike), drift viable
+  const tight60 = runTurn(1.0, 2.0, 60);
+  const tight30 = runTurn(1.0, 2.0, 30);
+  const tight144 = runTurn(1.0, 2.0, 144);
+  assert.ok(
+    tight60.s.speed < CONFIG.maxSpeed * 0.82 && tight60.s.speed > CONFIG.maxSpeed * 0.65,
+    `Tight corner speed out of expected arcade range: ${tight60.s.speed.toFixed(2)}`,
+  );
+  assert.ok(tight60.s.slideFactor > 0.45, `Drift must remain viable in tight corners, got slide=${tight60.s.slideFactor.toFixed(2)}`);
+  assert.ok(tight60.maxStepDrop < 0.35, `Cornering speed loss must be progressive, got maxStepDrop=${tight60.maxStepDrop.toFixed(3)}`);
+  assert.ok(Math.abs(tight30.s.speed - tight60.s.speed) < 0.7 && Math.abs(tight144.s.speed - tight60.s.speed) < 0.4, 'Cornering resistance must be FPS-independent');
+});
+
+// ---------------------------------------------------------
+// 46. PHASE 4.6.1 — WASD + ARROWS INTERCHANGEABLE CONTROLS & SPACEBAR DRIFT
+// ---------------------------------------------------------
+runTest('Phase 4.6.1: Spacebar drift activates existing drift physics without reversing, releases cleanly & WASD/Arrows stay interchangeable', () => {
+  const dt = 1 / 60;
+
+  // 1. Spacebar drift (accel + steer + drift) builds meaningfully more slideFactor than steering without drift
+  const sNoDrift = createPlayerState();
+  sNoDrift.speed = 32;
+  sNoDrift.vz = -32;
+  const sDrift = createPlayerState();
+  sDrift.speed = 32;
+  sDrift.vz = -32;
+  for (let i = 0; i < 35; i += 1) {
+    stepPlayerPhysics(sNoDrift, { accel: true, brake: false, drift: false, steer: 1 }, dt, null, proj, false);
+    stepPlayerPhysics(sDrift, { accel: true, brake: false, drift: true, steer: 1 }, dt, null, proj, false);
+  }
+  assert.ok(
+    sDrift.slideFactor > sNoDrift.slideFactor + 0.10,
+    `Spacebar drift (${sDrift.slideFactor.toFixed(3)}) must increase slideFactor over normal turn (${sNoDrift.slideFactor.toFixed(3)})`,
+  );
+  assert.ok(sDrift.speed > 12, `Gas + Spacebar drift must preserve forward drift momentum, got ${sDrift.speed.toFixed(2)}`);
+
+  // 2. Releasing Spacebar allows grip & slideFactor to recover cleanly
+  const slidePeak = sDrift.slideFactor;
+  for (let i = 0; i < 60; i += 1) {
+    stepPlayerPhysics(sDrift, { accel: true, brake: false, drift: false, steer: 0 }, dt, null, proj, false);
+  }
+  assert.ok(sDrift.slideFactor < slidePeak * 0.2, `Releasing Spacebar must recover grip cleanly, got ${sDrift.slideFactor.toFixed(3)}`);
+
+  // 3. Holding Spacebar at standstill or low speed NEVER engages reverse (unlike S / ArrowDown)
+  const sStandstill = createPlayerState();
+  for (let i = 0; i < 30; i += 1) {
+    stepPlayerPhysics(sStandstill, { accel: false, brake: false, drift: true, steer: 0 }, dt, null, proj, false);
+  }
+  assert.equal(sStandstill.speed, 0, 'Spacebar handbrake at standstill must never reverse');
+  assert.equal(sStandstill.isReversing, false);
+
+  // 4. Verify RaceScene delegates to inputState, blurs focused buttons on restart & includes HUD controls hint
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /applyKeyDown\(this\._keys,\s*event,\s*this\.phase\)/, 'RaceScene must use applyKeyDown');
+  assert.match(raceSrc, /applyKeyUp\(this\._keys,\s*event\)/, 'RaceScene must use applyKeyUp');
+  assert.match(raceSrc, /clearKeyboardState\(this\._keys\)/, 'Focus loss / Race Again / Finish must call clearKeyboardState');
+  assert.match(raceSrc, /resolveDriveInput\(this\._keys,\s*this\._touch,\s*_frameInput\)/, 'Frame tick must resolve independent keys');
+  assert.match(raceSrc, /document\.activeElement\.blur\(\)/, 'restartRace must blur focused buttons so Space never clicks HUD');
+
+  const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
+  assert.match(html, /id="race-controls-hint"/, 'Race HUD must include subtle desktop controls hint');
+  assert.match(html, /WASD \/ ARROWS[\s\S]*SPACE/, 'Controls hint must show WASD / ARROWS and SPACE drift');
+});
+
+// ---------------------------------------------------------
+// 47. PHASE 4.6.3 — MULTI-KEY INPUT STATE RELIABILITY (SAME-ACTION, MIXED, RAPID, MODIFIERS & GUARDS)
+// ---------------------------------------------------------
+runTest('Phase 4.6.3: Independent multi-key tracking (ArrowRight+D, W+ArrowUp, mixed combos, rapid transitions, guards & reset)', () => {
+  const keys = createKeyboardState();
+  const touch = { left: null, right: null, accel: null, brake: null };
+  const out = { left: false, right: false, accel: false, brake: false, drift: false, steer: 0 };
+  const down = (code, extra = {}) => applyKeyDown(keys, { code, repeat: false, ...extra }, extra.phase || 'RACE');
+  const up = (code) => applyKeyUp(keys, { code });
+
+  // 1. Same-action overlap: ArrowRight + D -> releasing either keeps steering right!
+  down('ArrowRight');
+  down('KeyD');
+  resolveDriveInput(keys, touch, out);
+  assert.equal(out.steer, 1);
+  up('ArrowRight');
+  resolveDriveInput(keys, touch, out);
+  assert.equal(out.steer, 1, 'Releasing ArrowRight while D is held must keep steering right');
+  down('ArrowRight');
+  up('KeyD');
+  resolveDriveInput(keys, touch, out);
+  assert.equal(out.steer, 1, 'Releasing D while ArrowRight is held must keep steering right');
+  up('ArrowRight');
+  resolveDriveInput(keys, touch, out);
+  assert.equal(out.steer, 0);
+
+  // 2. Same-action overlap: ArrowLeft + A, ArrowUp + W, ArrowDown + S
+  down('ArrowLeft'); down('KeyA'); up('ArrowLeft');
+  assert.equal(resolveDriveInput(keys, touch, out).steer, -1);
+  up('KeyA');
+
+  down('KeyW'); down('ArrowUp'); up('KeyW');
+  assert.equal(resolveDriveInput(keys, touch, out).accel, true);
+  up('ArrowUp');
+  assert.equal(resolveDriveInput(keys, touch, out).accel, false);
+
+  down('KeyS'); down('ArrowDown'); up('ArrowDown');
+  assert.equal(resolveDriveInput(keys, touch, out).brake, true);
+  up('KeyS');
+
+  // 3. Mixed WASD + Arrow combinations + Spacebar drift simultaneously
+  const mixedCombos = [
+    ['KeyW', 'ArrowRight', 1],
+    ['ArrowUp', 'KeyD', 1],
+    ['ArrowUp', 'KeyA', -1],
+    ['KeyW', 'KeyD', 1],
+    ['ArrowUp', 'ArrowRight', 1],
+    ['KeyW', 'ArrowLeft', -1],
+  ];
+  for (const [kAccel, kSteer, expectSteer] of mixedCombos) {
+    clearKeyboardState(keys);
+    down(kAccel);
+    down(kSteer);
+    const spDown = down('Space');
+    assert.equal(spDown.preventDefault, true, 'Space keydown must request preventDefault');
+    resolveDriveInput(keys, touch, out);
+    assert.equal(out.accel, true, `${kAccel}+${kSteer}+Space must accelerate`);
+    assert.equal(out.steer, expectSteer, `${kAccel}+${kSteer}+Space steer mismatch`);
+    assert.equal(out.drift, true, `${kAccel}+${kSteer}+Space must activate drift`);
+    const spUp = up('Space');
+    assert.equal(spUp.preventDefault, true, 'Space keyup must request preventDefault');
+    resolveDriveInput(keys, touch, out);
+    assert.equal(out.drift, false);
+    assert.equal(out.accel, true);
+    assert.equal(out.steer, expectSteer);
+  }
+
+  // 4. Opposing directional inputs cancel deterministically to 0
+  clearKeyboardState(keys);
+  down('KeyA'); down('ArrowRight');
+  assert.equal(resolveDriveInput(keys, touch, out).steer, 0, 'Opposing A + ArrowRight must cancel to 0');
+  up('KeyA');
+  assert.equal(resolveDriveInput(keys, touch, out).steer, 1, 'Releasing A leaves ArrowRight active');
+  clearKeyboardState(keys);
+
+  // 5. Modifier shortcuts (Ctrl+W, Alt+D, Meta+A), text inputs & FINISH phase must NOT latch driving keys
+  assert.equal(down('KeyW', { ctrlKey: true }).handled, false);
+  assert.equal(down('KeyD', { altKey: true }).handled, false);
+  assert.equal(down('KeyA', { metaKey: true }).handled, false);
+  assert.equal(down('KeyW', { target: { tagName: 'INPUT' } }).handled, false);
+  assert.equal(down('Space', { target: { tagName: 'TEXTAREA' } }).handled, false);
+  down('KeyW', { phase: 'FINISH' });
+  down('Space', { phase: 'FINISH' });
+  resolveDriveInput(keys, touch, out);
+  assert.equal(out.accel, false);
+  assert.equal(out.drift, false);
+
+  // 6. Camera toggle ignores repeat; keyup clears even in FINISH; focus loss clears all slots
+  assert.equal(down('KeyC', { repeat: false }).toggleCamera, true);
+  assert.equal(down('KeyC', { repeat: true }).toggleCamera, false);
+  down('KeyW'); down('KeyD'); down('Space');
+  clearKeyboardState(keys);
+  resolveDriveInput(keys, touch, out);
+  assert.deepEqual(out, { left: false, right: false, accel: false, brake: false, drift: false, steer: 0 });
+});
+
+// ---------------------------------------------------------
+// 48. PHASE 4.8.2 — AIRBORNE STATE DECAY, RAMP CLIMB PITCH & CORNERLOAD RESET HYGIENE
+// ---------------------------------------------------------
+runTest('Phase 4.8.2: airborne state decays smoothly (FPS-independent), ramp pitch climbs past flat clamp without takeoff pop & cornerLoad resets cleanly', () => {
+  const dt = 1 / 60;
+
+  // 1. Airborne decay of slideFactor, cornerLoad, visualSlipYaw & immediate brakeHoldTime clear
+  const runAirFlight = (fps) => {
+    const stepDt = 1 / fps;
+    const s = createPlayerState();
+    s.isAirborne = true;
+    s.y = 2.0;
+    s.vy = 10.0;
+    s.speed = 36;
+    s.vz = -36;
+    s.slideFactor = 0.72;
+    s.cornerLoad = 0.85;
+    s.visualSlipYaw = -0.14;
+    s.brakeHoldTime = 0.65;
+    const steps = Math.round(0.45 * fps);
+    let firstFrameSlide = null;
+    for (let i = 0; i < steps; i += 1) {
+      stepPlayerPhysics(s, { accel: true, brake: false, steer: 0 }, stepDt, null, proj, false);
+      if (i === 0) firstFrameSlide = s.slideFactor;
+    }
+    return { s, firstFrameSlide };
+  };
+
+  const air30 = runAirFlight(30);
+  const air60 = runAirFlight(60);
+  const air144 = runAirFlight(144);
+
+  // Smooth decay (not an abrupt 1-frame snap to 0 for visual/state floats), while brakeHoldTime clears immediately
+  assert.ok(air60.firstFrameSlide > 0.50 && air60.firstFrameSlide < 0.72, `slideFactor should decay smoothly, got frame1=${air60.firstFrameSlide.toFixed(4)}`);
+  assert.equal(air60.s.brakeHoldTime, 0, 'brakeHoldTime must clear during flight');
+  assert.ok(air60.s.slideFactor < 0.10, `slideFactor must decay toward 0 during flight, got ${air60.s.slideFactor.toFixed(4)}`);
+  assert.ok(air60.s.cornerLoad < 0.05, `cornerLoad must decay toward 0 during flight, got ${air60.s.cornerLoad.toFixed(4)}`);
+  assert.ok(Math.abs(air60.s.visualSlipYaw) < 0.01, `visualSlipYaw must smoothly approach 0 during flight, got ${air60.s.visualSlipYaw.toFixed(4)}`);
+
+  // Frame-rate independence across 30 / 60 / 144 FPS
+  assert.ok(
+    Math.abs(air30.s.slideFactor - air60.s.slideFactor) < 0.005 &&
+      Math.abs(air144.s.slideFactor - air60.s.slideFactor) < 0.005,
+    'Airborne slideFactor decay must be FPS-independent',
+  );
+  assert.ok(
+    Math.abs(air30.s.cornerLoad - air60.s.cornerLoad) < 0.005 &&
+      Math.abs(air144.s.cornerLoad - air60.s.cornerLoad) < 0.005,
+    'Airborne cornerLoad decay must be FPS-independent',
+  );
+  assert.ok(
+    Math.abs(air30.s.visualSlipYaw - air60.s.visualSlipYaw) < 0.002 &&
+      Math.abs(air144.s.visualSlipYaw - air60.s.visualSlipYaw) < 0.002,
+    'Airborne visualSlipYaw decay must be FPS-independent',
+  );
+
+  // Horizontal speed must match a clean jump with zero pre-existing slide/load
+  const cleanAir = createPlayerState();
+  cleanAir.isAirborne = true;
+  cleanAir.y = 2.0;
+  cleanAir.vy = 10.0;
+  cleanAir.speed = 36;
+  cleanAir.vz = -36;
+  for (let i = 0; i < Math.round(0.45 * 60); i += 1) {
+    stepPlayerPhysics(cleanAir, { accel: true, brake: false, steer: 0 }, dt, null, proj, false);
+  }
+  assert.ok(Math.abs(air60.s.speed - cleanAir.speed) < 1e-6, 'Airborne cleanup must not alter horizontal flight speed');
+
+  // 2. Ramp climb pitch rises smoothly past flat-road bodyMaxPitch & transitions into airPitch without popping
+  const rampTrack = createStraightRampTrack(0);
+  const sr = createPlayerState();
+  sr.speed = 36;
+  sr.vz = -36;
+  let peakOnRampPitch = 0;
+  let takeoffPitchJump = null;
+  let prevPitch = 0;
+  let wasAir = false;
+  for (let i = 0; i < 120; i += 1) {
+    prevPitch = sr.bodyPitch;
+    wasAir = sr.isAirborne;
+    stepPlayerPhysics(sr, { accel: true, brake: false, steer: 0 }, dt, rampTrack, proj, false);
+    if (sr.onRamp && sr.bodyPitch > peakOnRampPitch) {
+      peakOnRampPitch = sr.bodyPitch;
+    }
+    if (!wasAir && sr.isAirborne && takeoffPitchJump === null) {
+      takeoffPitchJump = Math.abs(sr.airPitch - prevPitch);
+      break;
+    }
+  }
+  assert.ok(
+    peakOnRampPitch > CONFIG.player.bodyMaxPitch + 0.04,
+    `Ramp climb bodyPitch must rise smoothly past flat-road clamp (${CONFIG.player.bodyMaxPitch}), got ${peakOnRampPitch.toFixed(4)}`,
+  );
+  assert.ok(
+    takeoffPitchJump !== null && takeoffPitchJump < 0.03,
+    `Ramp-to-air pitch transition must be smooth with no artificial pop, got jump=${takeoffPitchJump?.toFixed(4)}`,
+  );
+
+  // Flat-road pitch remains strictly bounded by bodyMaxPitch
+  const sFlat = createPlayerState();
+  for (let i = 0; i < 60; i += 1) {
+    stepPlayerPhysics(sFlat, { accel: true, brake: false, steer: 0 }, dt, null, proj, false);
+    assert.ok(
+      Math.abs(sFlat.bodyPitch) <= CONFIG.player.bodyMaxPitch + 1e-6,
+      `Flat-road bodyPitch must stay within +-bodyMaxPitch, got ${sFlat.bodyPitch.toFixed(4)}`,
+    );
+  }
+
+  // 3. Reset hygiene: recoverPlayerToTrack() and RaceScene.restartRace() both clear cornerLoad
+  const circTrack = createWindowedCircularTrack(160);
+  const sRec = createPlayerState();
+  sRec.cornerLoad = 0.82;
+  sRec.slideFactor = 0.60;
+  recoverPlayerToTrack(sRec, circTrack, 0.25, proj);
+  assert.equal(sRec.cornerLoad, 0, 'recoverPlayerToTrack() must reset cornerLoad to 0');
+  assert.equal(sRec.slideFactor, 0, 'recoverPlayerToTrack() must still reset slideFactor to 0');
+
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  const restartMatch = raceSrc.match(/restartRace\(\)\s*\{[\s\S]*?resetAirborneState\(this\.player\)/);
+  assert.ok(restartMatch && /this\.player\.cornerLoad\s*=\s*0;/.test(restartMatch[0]), 'RaceScene.restartRace() must reset this.player.cornerLoad = 0');
+});
+
+// ---------------------------------------------------------
+// 49. PHASE 4.8.3 — HANDBRAKE DRIFT TURN-IN ASSIST, AUDIO ALIGNMENT & SPEEDOMETER SCALE
+// ---------------------------------------------------------
+runTest('Phase 4.8.3: bounded Space drift yaw turn-in assist, airborne/low-speed guards, release recovery, audio alignment & speedometer scaling', () => {
+  const dt = 1 / 60;
+
+  // 1. Valid drift condition (forward at speed): Space gives modest, smooth extra turn-in vs normal steering without spinout
+  const sNormal = createPlayerState();
+  const sDrift = createPlayerState();
+  sNormal.speed = sDrift.speed = 32;
+  sNormal.vz = sDrift.vz = -32;
+  let maxSingleStepYaw = 0;
+  for (let i = 0; i < 20; i += 1) {
+    const prevYaw = sDrift.yaw;
+    stepPlayerPhysics(sNormal, { accel: true, brake: false, drift: false, steer: 1 }, dt, null, proj, false);
+    stepPlayerPhysics(sDrift, { accel: true, brake: false, drift: true, steer: 1 }, dt, null, proj, false);
+    const stepYaw = Math.abs(sDrift.yaw - prevYaw);
+    if (stepYaw > maxSingleStepYaw) maxSingleStepYaw = stepYaw;
+  }
+  const absYawNormal = Math.abs(sNormal.yawRate);
+  const absYawDrift = Math.abs(sDrift.yawRate);
+  assert.ok(
+    absYawDrift > absYawNormal * 1.08 && absYawDrift < absYawNormal * 1.35,
+    `Space drift yawRate (${absYawDrift.toFixed(3)}) must be modestly higher than normal (${absYawNormal.toFixed(3)})`,
+  );
+  assert.ok(maxSingleStepYaw < 0.06, `Drift turn-in must remain smooth with no instant snap, got maxStep=${maxSingleStepYaw.toFixed(4)}`);
+  assert.ok(
+    Math.abs(sDrift.lateralSpeed) <= Math.abs(sDrift.speed) * CONFIG.player.maxSlipRatio + 0.55,
+    'Drift slip must remain strictly bounded (no spinout)',
+  );
+
+  // 2. Releasing Space smoothly returns yawRate back to normal steering target for its current speed
+  for (let i = 0; i < 35; i += 1) {
+    stepPlayerPhysics(sDrift, { accel: true, brake: false, drift: false, steer: 1 }, dt, null, proj, false);
+  }
+  const expectedNormalYaw = computeYawRate(Math.abs(sDrift.speed), 0);
+  assert.ok(
+    Math.abs(Math.abs(sDrift.yawRate) - expectedNormalYaw) < 0.03,
+    `Releasing Space must return yawRate to normal steering (${Math.abs(sDrift.yawRate).toFixed(3)} vs expected ${expectedNormalYaw.toFixed(3)})`,
+  );
+
+  // 3. No assist while stationary, below driftYawMinSpeed, or reversing
+  const sZero = createPlayerState();
+  stepPlayerPhysics(sZero, { accel: false, brake: false, drift: true, steer: 1 }, dt, null, proj, false);
+  assert.equal(sZero.yawRate, 0, 'Stationary Space drift must produce 0 yawRate');
+
+  const sLowA = createPlayerState();
+  const sLowB = createPlayerState();
+  sLowA.speed = sLowB.speed = CONFIG.player.driftYawMinSpeed - 1.0;
+  sLowA.vz = sLowB.vz = -(CONFIG.player.driftYawMinSpeed - 1.0);
+  stepPlayerPhysics(sLowA, { accel: false, brake: false, drift: false, steer: 1 }, dt, null, proj, false);
+  stepPlayerPhysics(sLowB, { accel: false, brake: false, drift: true, steer: 1 }, dt, null, proj, false);
+  assert.ok(
+    Math.abs(sLowA.yawRate - sLowB.yawRate) < 1e-6,
+    `Below driftYawMinSpeed, yawRate must match normal steering (${sLowA.yawRate.toFixed(5)} vs ${sLowB.yawRate.toFixed(5)})`,
+  );
+
+  // 4. No assist while airborne
+  const sAirA = createPlayerState();
+  const sAirB = createPlayerState();
+  sAirA.isAirborne = sAirB.isAirborne = true;
+  sAirA.y = sAirB.y = 2.5;
+  sAirA.vy = sAirB.vy = 6.0;
+  sAirA.speed = sAirB.speed = 32;
+  sAirA.vz = sAirB.vz = -32;
+  for (let i = 0; i < 15; i += 1) {
+    stepPlayerPhysics(sAirA, { accel: true, brake: false, drift: false, steer: 1 }, dt, null, proj, false);
+    stepPlayerPhysics(sAirB, { accel: true, brake: false, drift: true, steer: 1 }, dt, null, proj, false);
+  }
+  assert.ok(
+    Math.abs(sAirA.yawRate - sAirB.yawRate) < 1e-6,
+    'Airborne yawRate must be unaffected by Space drift',
+  );
+
+  // 5. Effective drive audio alignment reflects handbrake deceleration & boost override
+  const audioOut = { isAccelerating: false, isBraking: false, isBoosting: false };
+  const pAudio = createPlayerState();
+  pAudio.speed = 32;
+  pAudio.boostTimer = 1.0;
+
+  // Normal W + boost -> accelerating & boosting, not braking
+  resolveDriveAudioInputs(pAudio, { accel: true, brake: false, drift: false }, audioOut);
+  assert.deepEqual(audioOut, { isAccelerating: true, isBraking: false, isBoosting: true });
+
+  // W + Space while moving forward -> physically trail-braking (must NOT falsely report full throttle or boost)
+  resolveDriveAudioInputs(pAudio, { accel: true, brake: false, drift: true }, audioOut);
+  assert.deepEqual(audioOut, { isAccelerating: false, isBraking: true, isBoosting: false });
+
+  // Space alone while moving forward -> handbrake decelerating
+  resolveDriveAudioInputs(pAudio, { accel: false, brake: false, drift: true }, audioOut);
+  assert.deepEqual(audioOut, { isAccelerating: false, isBraking: true, isBoosting: false });
+
+  // Space at standstill -> not braking/reversing
+  pAudio.speed = 0;
+  pAudio.boostTimer = 0;
+  resolveDriveAudioInputs(pAudio, { accel: false, brake: false, drift: true }, audioOut);
+  assert.deepEqual(audioOut, { isAccelerating: false, isBraking: false, isBoosting: false });
+
+  // 6. Speedometer needle scaling accommodates normal top speed, unlocked faster vehicles & boost
+  const starterNorm = computeSpeedometerRatio(CONFIG.maxSpeed, null);
+  const starterBoost = computeSpeedometerRatio(CONFIG.maxSpeed + CONFIG.player.boostSpeedBonus, null);
+  assert.ok(starterNorm > 0.70 && starterNorm < 0.82, `Normal top speed needle should leave boost headroom, got ${starterNorm.toFixed(3)}`);
+  assert.ok(Math.abs(starterBoost - 1.0) < 1e-6, `Boosted starter top speed should reach 1.0, got ${starterBoost.toFixed(3)}`);
+
+  const hyperStats = { topSpeed: 1.07, boost: 1.06 };
+  const hyperNorm = computeSpeedometerRatio(CONFIG.maxSpeed * 1.07, hyperStats);
+  const hyperBoost = computeSpeedometerRatio(CONFIG.maxSpeed * 1.07 + CONFIG.player.boostSpeedBonus * 1.06, hyperStats);
+  assert.ok(hyperNorm < 0.85 && hyperBoost > hyperNorm && Math.abs(hyperBoost - 1.0) < 1e-6, 'Hypercar speedometer must scale cleanly through boost');
+
+  // Verify RaceScene wires both helpers
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /resolveDriveAudioInputs\(this\.player,\s*_frameInput,\s*_audioDriveScratch\)/, 'RaceScene must align drive audio inputs');
+  assert.match(raceSrc, /computeSpeedometerRatio\(absSpeed,\s*this\.player\.vehicleStats\)/, 'RaceScene must use computeSpeedometerRatio');
+});
+
+// ---------------------------------------------------------
+// 37. STAGE 7.5 / 2.7.2B — MOBILE CAMERA FRAMING & RESIZE
+// ---------------------------------------------------------
+runTest('Mobile chase framing moves the camera closer at 844x390 landscape', () => {
+  const near = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 844, 390);
+  assert.equal(near, 2.3, `844x390 chase offset should be 2.3, got ${near}`);
+});
+
+runTest('Mobile chase framing moves the camera closer at 780x360 landscape', () => {
+  const near = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 780, 360);
+  assert.equal(near, 2.3, `780x360 chase offset should be 2.3, got ${near}`);
+});
+
+runTest('Desktop 1920x1080 chase framing is unchanged', () => {
+  const far = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 1920, 1080);
+  assert.equal(far, CONFIG.camera.chase.offset.z, 'Desktop chase offset must remain unchanged');
+});
+
+runTest('Mobile portrait does not apply chase framing', () => {
+  const far = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 390, 844);
+  assert.equal(far, CONFIG.camera.chase.offset.z, 'Portrait chase offset must remain unchanged');
+});
+
+runTest('Hood camera is never affected by mobile chase framing', () => {
+  const hood = chaseOffsetZForViewport('hood', CONFIG.camera.hood.offset.z, 844, 390);
+  assert.equal(hood, CONFIG.camera.hood.offset.z, 'Hood offset must remain unchanged on mobile');
+});
+
+runTest('RaceScene registers a one-shot orientationchange resize path', () => {
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /window\.addEventListener\(\s*'orientationchange'\s*,\s*this\._onOrientationChange\s*\)/, 'RaceScene must listen to orientationchange');
+  assert.match(raceSrc, /_handleOrientationChange\(\s*\)\s*\{[\s\S]*?requestAnimationFrame/, 'Orientation handler must schedule a one-shot resize');
+  assert.match(raceSrc, /cancelAnimationFrame\(this\._orientationRafId\)/, 'Orientation handler must cancel any pending reschedule');
+  assert.match(raceSrc, /this\._handleResize\(\s*\)/, 'Orientation handler must reuse the existing guarded resize');
+  assert.match(raceSrc, /window\.removeEventListener\(\s*'orientationchange'\s*,\s*this\._onOrientationChange\s*\)/, 'RaceScene must remove the orientationchange listener on dispose');
+});
+
+runTest('RaceResize guard suppresses no-op resizes and keeps camera aspect consistent', () => {
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /width\s*===\s*this\._lastWidth\s*&&\s*height\s*===\s*this\._lastHeight\s*&&\s*dpr\s*===\s*this\._lastDpr/, 'Resize must suppress no-op dimension/DPR changes');
+  assert.match(raceSrc, /this\.camera\.aspect\s*=\s*width\s*\/\s*height/, 'Resize must update camera aspect from settled dimensions');
+  assert.match(raceSrc, /this\.renderer\.setSize\(width,\s*height,\s*false\)/, 'Resize must apply settled dimensions to the renderer');
+});
+
+// ---------------------------------------------------------
+// 38. STAGE 2.7.2E — MOBILE RACING CAMERA COMPOSITION
+// ---------------------------------------------------------
+runTest('Mobile landscape detection works at 844x390 and 780x360', () => {
+  assert.ok(isMobileLandscapeViewport(844, 390), '844x390 must be detected as mobile landscape');
+  assert.ok(isMobileLandscapeViewport(780, 360), '780x360 must be detected as mobile landscape');
+});
+
+runTest('Mobile landscape detection requires landscape orientation', () => {
+  assert.ok(!isMobileLandscapeViewport(390, 844), 'Portrait 390x844 must not be mobile landscape');
+  assert.ok(!isMobileLandscapeViewport(360, 780), 'Portrait 360x780 must not be mobile landscape');
+});
+
+runTest('Mobile landscape detection excludes ultrawide desktop', () => {
+  assert.ok(!isMobileLandscapeViewport(3440, 1440), 'Ultrawide desktop 3440x1440 must not be mobile (tall)');
+  assert.ok(!isMobileLandscapeViewport(1920, 1080), 'Desktop 1920x1080 must not be mobile (tall)');
+});
+
+runTest('Desktop base FOV remains 59 degrees', () => {
+  assert.equal(CONFIG.camera.baseFov, 59, 'Desktop base FOV must remain 59');
+});
+
+runTest('Desktop max speed FOV reaches 73 degrees (no boost)', () => {
+  const target = chaseFovForViewport(1, false, false);
+  assert.equal(target, 73, `Desktop top-speed FOV must be 73, got ${target}`);
+});
+
+runTest('Desktop boost-pad FOV reaches 81 degrees', () => {
+  const target = chaseFovForViewport(1, true, false);
+  assert.equal(target, 81, `Desktop boosted FOV must be 81, got ${target}`);
+});
+
+runTest('Mobile base FOV remains 59 degrees', () => {
+  const target = chaseFovForViewport(0, false, true);
+  assert.equal(target, 59, `Mobile base FOV must be 59, got ${target}`);
+});
+
+runTest('Mobile max speed FOV reaches configured maximum (66 degrees)', () => {
+  const target = chaseFovForViewport(1, false, true);
+  assert.equal(target, 66, `Mobile top-speed FOV must be 66, got ${target}`);
+});
+
+runTest('Mobile boost-pad FOV applies bonus (70 degrees at top speed + boost)', () => {
+  const target = chaseFovForViewport(1, true, true);
+  assert.equal(target, 70, `Mobile boosted FOV must be 70, got ${target}`);
+});
+
+runTest('Mobile FOV stays below desktop FOV at equivalent speed', () => {
+  const desktop = chaseFovForViewport(0.5, false, false);
+  const mobile = chaseFovForViewport(0.5, false, true);
+  assert.ok(mobile < desktop, `Mobile FOV (${mobile}) must be below desktop (${desktop}) at mid speed`);
+});
+
+runTest('Mobile speed-dependent FOV interpolates smoothly with speed ratio', () => {
+  const fov0 = chaseFovForViewport(0, false, true);
+  const fovHalf = chaseFovForViewport(0.5, false, true);
+  const fovFull = chaseFovForViewport(1, false, true);
+  assert.ok(fovHalf > fov0 && fovHalf < fovFull, `Mobile FOV must rise with speed: ${fov0} -> ${fovHalf} -> ${fovFull}`);
+});
+
+runTest('CameraRig returns FOV to base after speed reduction and boost expiration', () => {
+  const cam = new THREE.PerspectiveCamera(CONFIG.camera.baseFov, 16 / 9, 0.2, 850);
+  const rig = new CameraRig(cam);
+  const p = createPlayerState();
+
+  // Accelerate to top speed with boost active -> FOV climbs toward mobile max+boost.
+  p.speed = CONFIG.maxSpeed;
+  p.boostTimer = 1.0;
+  for (let i = 0; i < 120; i += 1) rig.update(1 / 60, p, 'chase');
+  const boostedFov = cam.fov;
+  assert.ok(boostedFov > CONFIG.camera.baseFov, `FOV should rise under boost, got ${boostedFov}`);
+
+  // Drop speed and end boost -> FOV returns toward base.
+  p.speed = 0;
+  p.boostTimer = 0;
+  for (let i = 0; i < 120; i += 1) rig.update(1 / 60, p, 'chase');
+  assert.ok(Math.abs(cam.fov - CONFIG.camera.baseFov) < 0.5, `FOV must return to base ${CONFIG.camera.baseFov}, got ${cam.fov}`);
+});
+
+runTest('Existing 30/60/144 FPS camera consistency remains intact', () => {
+  const st = createPlayerState();
+  st.speed = 38;
+  st.weightLong = -0.6;
+  st.weightLat = 0.7;
+  st.lateralSpeed = -7;
+  st.slideFactor = 0.6;
+  const runDynFps = (fps) => {
+    const dyn = createCameraDynamicState();
+    const steps = Math.round(0.4 * fps);
+    for (let i = 0; i < steps; i += 1) stepCameraDynamicMotion(dyn, st, 'chase', 1 / fps);
+    return { offsetX: dyn.offsetX, offsetZ: dyn.offsetZ };
+  };
+  const f30 = runDynFps(30);
+  const f60 = runDynFps(60);
+  const f144 = runDynFps(144);
+  assert.ok(Math.abs(f30.offsetZ - f60.offsetZ) < 0.01 && Math.abs(f144.offsetZ - f60.offsetZ) < 0.01, 'Dynamic offsetZ must be FPS-independent');
+  assert.ok(Math.abs(f30.offsetX - f60.offsetX) < 0.01 && Math.abs(f144.offsetX - f60.offsetX) < 0.01, 'Dynamic offsetX must be FPS-independent');
+});
+
+console.log(`\n${passed} / ${total} test groups passed.`);
 

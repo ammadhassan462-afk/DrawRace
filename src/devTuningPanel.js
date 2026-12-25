@@ -39,10 +39,23 @@ const TUNING_FIELDS = [
   { key: 'brakePushIn', target: 'cameraDynamic', label: 'Cam Brake', min: 0, max: 0.6, step: 0.02 },
   { key: 'lateralShift', target: 'cameraDynamic', label: 'Cam Lateral', min: 0, max: 0.9, step: 0.02 },
   { key: 'driftShift', target: 'cameraDynamic', label: 'Cam Drift', min: 0, max: 1.0, step: 0.02 },
+  // Stage 8.3.1: Hard AI Pace & Collision Feedback (dev-only)
+  { key: 'cornerConfidence', target: 'hardAI', label: 'Hard Corner', min: 1.0, max: 1.45, step: 0.02 },
+  { key: 'cornerExitLerp', target: 'hardAI', label: 'Hard Exit', min: 5.0, max: 14.0, step: 0.5 },
+  { key: 'feedbackIntensity', target: 'collision', label: 'Impact FX', min: 0.0, max: 1.6, step: 0.05 },
+  // Stage 8.6: Visual Race-Feel FX (dev-only)
+  { key: 'skidIntensity', target: 'fx', label: 'Skid FX', min: 0.0, max: 1.6, step: 0.05 },
+  { key: 'driftSmokeRate', target: 'fx', label: 'Drift Smoke', min: 0.0, max: 1.8, step: 0.05 },
+  { key: 'boostTrailIntensity', target: 'fx', label: 'Boost FX', min: 0.0, max: 1.6, step: 0.05 },
+  { key: 'highSpeedRumbleAmp', target: 'fx', label: 'HiSpd Vib', min: 0.0, max: 0.025, step: 0.001 },
 ];
 
 function getFieldObj(field) {
-  return field.target === 'cameraDynamic' ? CONFIG.camera.dynamic : CONFIG.player;
+  if (field.target === 'cameraDynamic') return CONFIG.camera.dynamic;
+  if (field.target === 'hardAI') return CONFIG.bots.difficulties.hard;
+  if (field.target === 'collision') return CONFIG.collision;
+  if (field.target === 'fx') return CONFIG.fx;
+  return CONFIG.player;
 }
 
 /**
