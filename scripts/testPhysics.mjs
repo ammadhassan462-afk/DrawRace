@@ -7,6 +7,9 @@ import {
   createCameraDynamicState,
   resetCameraDynamicState,
   stepCameraDynamicMotion,
+  chaseOffsetZForViewport,
+  chaseFovForViewport,
+  isMobileLandscapeViewport,
 } from '../src/cameraRig.js';
 import {
   applyKeyDown,
@@ -78,7 +81,9 @@ function createCircularTrack(radius = 160) {
 }
 
 let passed = 0;
+let total = 0;
 function runTest(name, fn) {
+  total += 1;
   try {
     fn();
     passed += 1;
@@ -2556,5 +2561,148 @@ runTest('Phase 4.8.3: bounded Space drift yaw turn-in assist, airborne/low-speed
   assert.match(raceSrc, /computeSpeedometerRatio\(absSpeed,\s*this\.player\.vehicleStats\)/, 'RaceScene must use computeSpeedometerRatio');
 });
 
-console.log(`\n${passed} / 49 test groups passed.`);
+// ---------------------------------------------------------
+// 37. STAGE 7.5 / 2.7.2B — MOBILE CAMERA FRAMING & RESIZE
+// ---------------------------------------------------------
+runTest('Mobile chase framing moves the camera closer at 844x390 landscape', () => {
+  const near = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 844, 390);
+  assert.equal(near, 2.3, `844x390 chase offset should be 2.3, got ${near}`);
+});
+
+runTest('Mobile chase framing moves the camera closer at 780x360 landscape', () => {
+  const near = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 780, 360);
+  assert.equal(near, 2.3, `780x360 chase offset should be 2.3, got ${near}`);
+});
+
+runTest('Desktop 1920x1080 chase framing is unchanged', () => {
+  const far = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 1920, 1080);
+  assert.equal(far, CONFIG.camera.chase.offset.z, 'Desktop chase offset must remain unchanged');
+});
+
+runTest('Mobile portrait does not apply chase framing', () => {
+  const far = chaseOffsetZForViewport('chase', CONFIG.camera.chase.offset.z, 390, 844);
+  assert.equal(far, CONFIG.camera.chase.offset.z, 'Portrait chase offset must remain unchanged');
+});
+
+runTest('Hood camera is never affected by mobile chase framing', () => {
+  const hood = chaseOffsetZForViewport('hood', CONFIG.camera.hood.offset.z, 844, 390);
+  assert.equal(hood, CONFIG.camera.hood.offset.z, 'Hood offset must remain unchanged on mobile');
+});
+
+runTest('RaceScene registers a one-shot orientationchange resize path', () => {
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /window\.addEventListener\(\s*'orientationchange'\s*,\s*this\._onOrientationChange\s*\)/, 'RaceScene must listen to orientationchange');
+  assert.match(raceSrc, /_handleOrientationChange\(\s*\)\s*\{[\s\S]*?requestAnimationFrame/, 'Orientation handler must schedule a one-shot resize');
+  assert.match(raceSrc, /cancelAnimationFrame\(this\._orientationRafId\)/, 'Orientation handler must cancel any pending reschedule');
+  assert.match(raceSrc, /this\._handleResize\(\s*\)/, 'Orientation handler must reuse the existing guarded resize');
+  assert.match(raceSrc, /window\.removeEventListener\(\s*'orientationchange'\s*,\s*this\._onOrientationChange\s*\)/, 'RaceScene must remove the orientationchange listener on dispose');
+});
+
+runTest('RaceResize guard suppresses no-op resizes and keeps camera aspect consistent', () => {
+  const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
+  assert.match(raceSrc, /width\s*===\s*this\._lastWidth\s*&&\s*height\s*===\s*this\._lastHeight\s*&&\s*dpr\s*===\s*this\._lastDpr/, 'Resize must suppress no-op dimension/DPR changes');
+  assert.match(raceSrc, /this\.camera\.aspect\s*=\s*width\s*\/\s*height/, 'Resize must update camera aspect from settled dimensions');
+  assert.match(raceSrc, /this\.renderer\.setSize\(width,\s*height,\s*false\)/, 'Resize must apply settled dimensions to the renderer');
+});
+
+// ---------------------------------------------------------
+// 38. STAGE 2.7.2E — MOBILE RACING CAMERA COMPOSITION
+// ---------------------------------------------------------
+runTest('Mobile landscape detection works at 844x390 and 780x360', () => {
+  assert.ok(isMobileLandscapeViewport(844, 390), '844x390 must be detected as mobile landscape');
+  assert.ok(isMobileLandscapeViewport(780, 360), '780x360 must be detected as mobile landscape');
+});
+
+runTest('Mobile landscape detection requires landscape orientation', () => {
+  assert.ok(!isMobileLandscapeViewport(390, 844), 'Portrait 390x844 must not be mobile landscape');
+  assert.ok(!isMobileLandscapeViewport(360, 780), 'Portrait 360x780 must not be mobile landscape');
+});
+
+runTest('Mobile landscape detection excludes ultrawide desktop', () => {
+  assert.ok(!isMobileLandscapeViewport(3440, 1440), 'Ultrawide desktop 3440x1440 must not be mobile (tall)');
+  assert.ok(!isMobileLandscapeViewport(1920, 1080), 'Desktop 1920x1080 must not be mobile (tall)');
+});
+
+runTest('Desktop base FOV remains 59 degrees', () => {
+  assert.equal(CONFIG.camera.baseFov, 59, 'Desktop base FOV must remain 59');
+});
+
+runTest('Desktop max speed FOV reaches 73 degrees (no boost)', () => {
+  const target = chaseFovForViewport(1, false, false);
+  assert.equal(target, 73, `Desktop top-speed FOV must be 73, got ${target}`);
+});
+
+runTest('Desktop boost-pad FOV reaches 81 degrees', () => {
+  const target = chaseFovForViewport(1, true, false);
+  assert.equal(target, 81, `Desktop boosted FOV must be 81, got ${target}`);
+});
+
+runTest('Mobile base FOV remains 59 degrees', () => {
+  const target = chaseFovForViewport(0, false, true);
+  assert.equal(target, 59, `Mobile base FOV must be 59, got ${target}`);
+});
+
+runTest('Mobile max speed FOV reaches configured maximum (66 degrees)', () => {
+  const target = chaseFovForViewport(1, false, true);
+  assert.equal(target, 66, `Mobile top-speed FOV must be 66, got ${target}`);
+});
+
+runTest('Mobile boost-pad FOV applies bonus (70 degrees at top speed + boost)', () => {
+  const target = chaseFovForViewport(1, true, true);
+  assert.equal(target, 70, `Mobile boosted FOV must be 70, got ${target}`);
+});
+
+runTest('Mobile FOV stays below desktop FOV at equivalent speed', () => {
+  const desktop = chaseFovForViewport(0.5, false, false);
+  const mobile = chaseFovForViewport(0.5, false, true);
+  assert.ok(mobile < desktop, `Mobile FOV (${mobile}) must be below desktop (${desktop}) at mid speed`);
+});
+
+runTest('Mobile speed-dependent FOV interpolates smoothly with speed ratio', () => {
+  const fov0 = chaseFovForViewport(0, false, true);
+  const fovHalf = chaseFovForViewport(0.5, false, true);
+  const fovFull = chaseFovForViewport(1, false, true);
+  assert.ok(fovHalf > fov0 && fovHalf < fovFull, `Mobile FOV must rise with speed: ${fov0} -> ${fovHalf} -> ${fovFull}`);
+});
+
+runTest('CameraRig returns FOV to base after speed reduction and boost expiration', () => {
+  const cam = new THREE.PerspectiveCamera(CONFIG.camera.baseFov, 16 / 9, 0.2, 850);
+  const rig = new CameraRig(cam);
+  const p = createPlayerState();
+
+  // Accelerate to top speed with boost active -> FOV climbs toward mobile max+boost.
+  p.speed = CONFIG.maxSpeed;
+  p.boostTimer = 1.0;
+  for (let i = 0; i < 120; i += 1) rig.update(1 / 60, p, 'chase');
+  const boostedFov = cam.fov;
+  assert.ok(boostedFov > CONFIG.camera.baseFov, `FOV should rise under boost, got ${boostedFov}`);
+
+  // Drop speed and end boost -> FOV returns toward base.
+  p.speed = 0;
+  p.boostTimer = 0;
+  for (let i = 0; i < 120; i += 1) rig.update(1 / 60, p, 'chase');
+  assert.ok(Math.abs(cam.fov - CONFIG.camera.baseFov) < 0.5, `FOV must return to base ${CONFIG.camera.baseFov}, got ${cam.fov}`);
+});
+
+runTest('Existing 30/60/144 FPS camera consistency remains intact', () => {
+  const st = createPlayerState();
+  st.speed = 38;
+  st.weightLong = -0.6;
+  st.weightLat = 0.7;
+  st.lateralSpeed = -7;
+  st.slideFactor = 0.6;
+  const runDynFps = (fps) => {
+    const dyn = createCameraDynamicState();
+    const steps = Math.round(0.4 * fps);
+    for (let i = 0; i < steps; i += 1) stepCameraDynamicMotion(dyn, st, 'chase', 1 / fps);
+    return { offsetX: dyn.offsetX, offsetZ: dyn.offsetZ };
+  };
+  const f30 = runDynFps(30);
+  const f60 = runDynFps(60);
+  const f144 = runDynFps(144);
+  assert.ok(Math.abs(f30.offsetZ - f60.offsetZ) < 0.01 && Math.abs(f144.offsetZ - f60.offsetZ) < 0.01, 'Dynamic offsetZ must be FPS-independent');
+  assert.ok(Math.abs(f30.offsetX - f60.offsetX) < 0.01 && Math.abs(f144.offsetX - f60.offsetX) < 0.01, 'Dynamic offsetX must be FPS-independent');
+});
+
+console.log(`\n${passed} / ${total} test groups passed.`);
 

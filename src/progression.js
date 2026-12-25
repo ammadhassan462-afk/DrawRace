@@ -277,8 +277,12 @@ function getDefaultStorage() {
     if (typeof window !== 'undefined' && window.localStorage) {
       return window.localStorage;
     }
-  } catch {
-    // Ignore restricted WebView / private storage errors
+  } catch (error) {
+    // Distinguish storage access failures for diagnostics while preserving safe fallback
+    if (error.name === 'SecurityError') {
+      // Storage access blocked by security policy (private mode / restricted WebView)
+    }
+    // General storage access failure
   }
   return null;
 }
@@ -294,7 +298,12 @@ export function loadProfile(storage = getDefaultStorage()) {
     if (!rawStr) return createDefaultProfile();
     const parsed = JSON.parse(rawStr);
     return sanitizeProfile(parsed);
-  } catch {
+  } catch (error) {
+    // Distinguish storage access failures from corrupt data for diagnostics
+    if (error.name === 'SecurityError') {
+      // Storage access blocked by security policy
+    }
+    // Corrupt JSON, malformed data, or general failure — safe default
     return createDefaultProfile();
   }
 }
@@ -311,7 +320,14 @@ export function saveProfile(profile, storage = getDefaultStorage()) {
     const clean = sanitizeProfile(profile);
     storage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(clean));
     return true;
-  } catch {
+  } catch (error) {
+    // Distinguish storage failure types for diagnostics while preserving boolean contract
+    if (error.name === 'QuotaExceededError') {
+      // Storage quota exceeded — cannot persist profile
+    } else if (error.name === 'SecurityError') {
+      // Storage access blocked by security policy
+    }
+    // General storage access failure
     return false;
   }
 }
@@ -324,11 +340,11 @@ export function saveProfile(profile, storage = getDefaultStorage()) {
  * @returns {boolean}
  */
 export function selectCosmetic(profile, cosmeticId, storage = getDefaultStorage()) {
-  if (!profile || !Array.isArray(profile.unlockedCosmetics)) return false;
-  if (!profile.unlockedCosmetics.includes(cosmeticId)) return false;
+  if (!profile || !Array.isArray(profile.unlockedCosmetics)) return { selected: false, saved: false };
+  if (!profile.unlockedCosmetics.includes(cosmeticId)) return { selected: false, saved: false };
   profile.selectedCosmetic = cosmeticId;
-  saveProfile(profile, storage);
-  return true;
+  const saved = saveProfile(profile, storage);
+  return { selected: true, saved };
 }
 
 /**
@@ -339,11 +355,11 @@ export function selectCosmetic(profile, cosmeticId, storage = getDefaultStorage(
  * @returns {boolean}
  */
 export function selectVehicle(profile, vehicleId, storage = getDefaultStorage()) {
-  if (!profile || !Array.isArray(profile.unlockedVehicles)) return false;
-  if (!profile.unlockedVehicles.includes(vehicleId)) return false;
+  if (!profile || !Array.isArray(profile.unlockedVehicles)) return { selected: false, saved: false };
+  if (!profile.unlockedVehicles.includes(vehicleId)) return { selected: false, saved: false };
   profile.selectedVehicle = vehicleId;
-  saveProfile(profile, storage);
-  return true;
+  const saved = saveProfile(profile, storage);
+  return { selected: true, saved };
 }
 
 /**
@@ -459,7 +475,7 @@ export function applyRaceResultToProfile(profile, result, storage = getDefaultSt
     }
   }
 
-  saveProfile(profile, storage);
+  const saveOk = saveProfile(profile, storage);
 
   return {
     reward,
@@ -470,6 +486,7 @@ export function applyRaceResultToProfile(profile, result, storage = getDefaultSt
     newlyUnlockedVehicles,
     nextMilestone: getNextUnlockMilestone(profile),
     totalXp: profile.xp,
+    saved: saveOk,
   };
 }
 

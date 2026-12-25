@@ -275,10 +275,9 @@ export class AudioManager {
     // Active app state ('MENU' | 'DRAW' | 'COUNTDOWN' | 'RACE' | 'FINISH')
     this._appState = 'MENU';
 
-    this._onVisibilityChange = this._handleVisibilityChange.bind(this);
-    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
-      document.addEventListener('visibilitychange', this._onVisibilityChange);
-    }
+    // Note: visibilitychange/blur/focus lifecycle is owned by RaceScene via the
+    // interruption system. AudioManager exposes pause()/resume() for RaceScene to call,
+    // preventing two independent systems from fighting over audio state.
   }
 
   /**
@@ -1530,40 +1529,47 @@ export class AudioManager {
     this._playSample('gearShift', 0.16, 1.0);
   }
 
-  _handleVisibilityChange() {
-    if (this._disposed) return;
-    this._pageHidden = typeof document !== 'undefined' ? Boolean(document.hidden) : false;
+  /**
+   * Pause all audio for an interruption reason. Called by RaceScene when the
+   * page becomes hidden or the window loses focus. Idempotent.
+   */
+  pause() {
+    this._stopEngineLayers();
+    this._pauseSkid(false);
+    this._pauseCountdown(true);
+    this._pauseMenuMusic(false);
+    this._pauseRaceMusic(false);
+    if (this._ctx && this._ctx.state === 'running') {
+      try {
+        const p = this._ctx.suspend();
+        if (p && typeof p.catch === 'function') p.catch(() => { });
+      } catch {
+        // Ignore
+      }
+    }
+  }
 
-    if (this._pageHidden) {
-      this._stopEngineLayers();
-      this._pauseSkid(false);
-      this._pauseCountdown(true);
-      this._pauseMenuMusic(false);
-      this._pauseRaceMusic(false);
-      if (this._ctx && this._ctx.state === 'running') {
-        try {
-          const p = this._ctx.suspend();
-          if (p && typeof p.catch === 'function') p.catch(() => { });
-        } catch {
-          // Ignore
-        }
+  /**
+   * Resume all audio once every interruption reason has cleared. Called by
+   * RaceScene when the page becomes visible and the window regains focus.
+   * Safe to call when already running.
+   */
+  resume() {
+    if (!this._enabled) return;
+    if (this._masterGain && this._ctx) {
+      this._masterGain.gain.setTargetAtTime(MASTER_SFX_GAIN * this._sfxVolume, this._ctx.currentTime, 0.02);
+    }
+    if (this._ctx && this._ctx.state === 'suspended') {
+      try {
+        const p = this._ctx.resume();
+        if (p && typeof p.catch === 'function') p.catch(() => { });
+      } catch {
+        // Ignore
       }
-    } else if (this._enabled) {
-      if (this._masterGain && this._ctx) {
-        this._masterGain.gain.setTargetAtTime(MASTER_SFX_GAIN * this._sfxVolume, this._ctx.currentTime, 0.02);
-      }
-      if (this._ctx && this._ctx.state === 'suspended') {
-        try {
-          const p = this._ctx.resume();
-          if (p && typeof p.catch === 'function') p.catch(() => { });
-        } catch {
-          // Ignore
-        }
-      }
-      this._syncDesiredMusic();
-      if (this._engineDesired) {
-        this._startEngineLayers();
-      }
+    }
+    this._syncDesiredMusic();
+    if (this._engineDesired) {
+      this._startEngineLayers();
     }
   }
 

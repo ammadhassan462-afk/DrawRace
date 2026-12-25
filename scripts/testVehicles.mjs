@@ -167,11 +167,11 @@ runTest('3. Vehicle unlock restrictions, level-up unlocks, save persistence & in
   assert.equal(profile.selectedVehicle, DEFAULT_VEHICLE_ID);
 
   // Locked car cannot be selected
-  assert.equal(selectVehicle(profile, 'fenyr', storage), false, 'Locked hypercar must be rejected');
+  assert.equal(selectVehicle(profile, 'fenyr', storage).selected, false, 'Locked hypercar must be rejected');
   assert.equal(profile.selectedVehicle, DEFAULT_VEHICLE_ID);
 
   // Unlocked starter car can be selected & persists across reload
-  assert.equal(selectVehicle(profile, 'rally', storage), true, 'Unlocked starter rally must be selectable');
+  assert.equal(selectVehicle(profile, 'rally', storage).selected, true, 'Unlocked starter rally must be selectable');
   const reloaded = loadProfile(storage);
   assert.equal(reloaded.selectedVehicle, 'rally', 'Selected vehicle must persist across save/load');
 
@@ -190,7 +190,7 @@ runTest('3. Vehicle unlock restrictions, level-up unlocks, save persistence & in
   );
   assert.equal(summary.leveledUp, true);
   assert.ok(summary.newlyUnlockedVehicles.some((v) => v.id === 'kamaro'), 'Level 2 must unlock Viper Muscle (kamaro)');
-  assert.equal(selectVehicle(profile, 'kamaro', storage), true);
+  assert.equal(selectVehicle(profile, 'kamaro', storage).selected, true);
   assert.equal(new Set(profile.unlockedVehicles).size, profile.unlockedVehicles.length, 'Zero duplicate vehicle unlocks');
 });
 
@@ -323,7 +323,7 @@ runTest('9. Phase 4.4.5: Full-screen showroom screen, Back on left, 3-column pai
   assert.match(html, /id="showroom-bottom-bar"/, 'Full-width bottom vehicle selector bar must exist');
 
   const css = fs.readFileSync(new URL('../style.css', import.meta.url), 'utf8');
-  assert.match(css, /\.showroom-screen\s*\{[^}]*position:\s*fixed;[^}]*width:\s*100vw;[^}]*height:\s*100vh;/s, 'Showroom screen must occupy full 100vw x 100vh viewport');
+  assert.match(css, /\.showroom-screen\s*\{[^}]*position:\s*fixed;[^}]*width:\s*100%;[^}]*height:\s*100vh;/s, 'Showroom screen must occupy full 100% x 100vh viewport');
   assert.match(css, /\.showroom-paint-swatches\s*\{[^}]*grid-template-columns:\s*repeat\(3,\s*minmax\(0,\s*1fr\)\)/s, 'Paint swatches must use non-clipping 3-column grid');
 
   const menuSrc = fs.readFileSync(new URL('../src/menu.js', import.meta.url), 'utf8');
@@ -538,7 +538,7 @@ runTest('12. Phase 4.12: Three replacement models, 8 retained cars, shared glbzi
   profile.level = 6;
   profile.unlockedVehicles = VEHICLE_CATALOG.filter((v) => v.unlockLevel <= 6).map((v) => v.id);
   for (const id of ['sedan-sports', 'race', 'race-future']) {
-    assert.equal(selectVehicle(profile, id, storage), true, `Unlocked replacement ${id} must be selectable`);
+    assert.equal(selectVehicle(profile, id, storage).selected, true, `Unlocked replacement ${id} must be selectable`);
     assert.equal(loadProfile(storage).selectedVehicle, id, `Selected replacement ${id} must persist across save/load`);
     const aiFleet = selectAiVehicleIds(id, 77, 4);
     assert.equal(aiFleet.length, 4);

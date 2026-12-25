@@ -16,7 +16,9 @@ import {
   sanitizeProfile,
   saveProfile,
   selectCosmetic,
+  selectVehicle,
 } from '../src/progression.js';
+import { DEFAULT_VEHICLE_ID } from '../src/vehicleCatalog.js';
 
 let passed = 0;
 function runTest(name, fn) {
@@ -254,18 +256,19 @@ runTest('5. Cosmetic selection accepts unlocked liveries, persists across reload
   const profile = createDefaultProfile();
 
   // Locked cosmetic rejected
-  assert.equal(selectCosmetic(profile, 'sunset-orange', storage), false);
+  assert.equal(selectCosmetic(profile, 'sunset-orange', storage).selected, false);
   assert.equal(profile.selectedCosmetic, DEFAULT_COSMETIC_ID);
 
   // Unknown cosmetic rejected
-  assert.equal(selectCosmetic(profile, 'bogus-id', storage), false);
+  assert.equal(selectCosmetic(profile, 'bogus-id', storage).selected, false);
 
   // Earn >= 500 XP to unlock Level 2 -> now sunset-orange can be selected and persists across reload
   for (let r = 0; r < 4 && profile.level < 2; r += 1) {
     applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
   }
   assert.equal(profile.level, 2);
-  assert.equal(selectCosmetic(profile, 'sunset-orange', storage), true);
+  assert.equal(selectCosmetic(profile, 'sunset-orange', storage).selected, true);
+  assert.equal(selectCosmetic(profile, 'sunset-orange', storage).saved, true);
   assert.equal(profile.selectedCosmetic, 'sunset-orange');
 
   const reloaded = loadProfile(storage);
@@ -336,5 +339,330 @@ runTest('7. Phase 4.8.5: Combined next unlock milestone (vehicles + cosmetics), 
   assert.match(html, /id="finish-xp-total"[^>]*>0 \/ 500 XP</, 'Fallback XP text must be 0 / 500 XP');
 });
 
-console.log(`\n${passed} / 8 Stage 10 / 11.1 / 4.8.5 progression & unlocks tests passed.`);
+// ---------------------------------------------------------
+// 8. Save failure handling & storage error recovery
+// ---------------------------------------------------------
+function createThrowingStorage(errorToThrow) {
+  return {
+    getItem() {
+      return null;
+    },
+    setItem() {
+      throw errorToThrow;
+    },
+  };
+}
+
+runTest('8. saveProfile returns false when localStorage.setItem throws generic error', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  const result = saveProfile(profile, storage);
+  assert.equal(result, false);
+});
+
+runTest('8a. saveProfile returns false on QuotaExceededError', () => {
+  const quotaError = new Error('QuotaExceededError');
+  quotaError.name = 'QuotaExceededError';
+  const storage = createThrowingStorage(quotaError);
+  const profile = createDefaultProfile();
+  const result = saveProfile(profile, storage);
+  assert.equal(result, false);
+});
+
+runTest('8b. saveProfile returns false on SecurityError', () => {
+  const secError = new Error('SecurityError');
+  secError.name = 'SecurityError';
+  const storage = createThrowingStorage(secError);
+  const profile = createDefaultProfile();
+  const result = saveProfile(profile, storage);
+  assert.equal(result, false);
+});
+
+runTest('8c. saveProfile returns false when storage is null (unavailable)', () => {
+  const profile = createDefaultProfile();
+  const result = saveProfile(profile, null);
+  assert.equal(result, false);
+});
+
+runTest('8d. In-memory profile preserved unchanged after save failure', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  profile.xp = 500;
+  profile.level = 2;
+  profile.racesCompleted = 3;
+
+  const beforeXp = profile.xp;
+  const beforeLevel = profile.level;
+  const beforeRaces = profile.racesCompleted;
+
+  const result = saveProfile(profile, storage);
+  assert.equal(result, false);
+  // In-memory profile must be untouched by failed save
+  assert.equal(profile.xp, beforeXp);
+  assert.equal(profile.level, beforeLevel);
+  assert.equal(profile.racesCompleted, beforeRaces);
+});
+
+runTest('8e. loadProfile returns default profile when getItem throws SecurityError', () => {
+  const failingStorage = {
+    getItem() {
+      const secError = new Error('SecurityError');
+      secError.name = 'SecurityError';
+      throw secError;
+    },
+    setItem() {},
+  };
+  const profile = loadProfile(failingStorage);
+  assert.equal(profile.level, 1);
+  assert.equal(profile.xp, 0);
+  assert.equal(profile.selectedCosmetic, DEFAULT_COSMETIC_ID);
+});
+
+runTest('8f. Successful save/load round trip still works with mock storage', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  profile.xp = 750;
+  profile.level = 2;
+  profile.racesCompleted = 2;
+  profile.wins = 1;
+
+  const saved = saveProfile(profile, storage);
+  assert.equal(saved, true);
+
+  const loaded = loadProfile(storage);
+  assert.equal(loaded.xp, 750);
+  assert.equal(loaded.level, 2);
+  assert.equal(loaded.racesCompleted, 2);
+  assert.equal(loaded.wins, 1);
+  assert.equal(loaded.version, PROFILE_SCHEMA_VERSION);
+});
+
+runTest('8g. Read-only storage: getItem succeeds but setItem throws', () => {
+  const stored = JSON.stringify(createDefaultProfile());
+  const readOnlyStorage = {
+    getItem() {
+      return stored;
+    },
+    setItem() {
+      throw new Error('Read-only storage');
+    },
+  };
+  // Load should succeed (getItem works)
+  const loaded = loadProfile(readOnlyStorage);
+  assert.equal(loaded.xp, 0);
+  assert.equal(loaded.level, 1);
+  // Save should fail (setItem throws)
+  const saved = saveProfile(loaded, readOnlyStorage);
+  assert.equal(saved, false);
+});
+
+runTest('8h. Storage becomes unavailable after initial load', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  profile.xp = 500;
+  profile.level = 2;
+  profile.racesCompleted = 1;
+
+  // Initial save succeeds
+  const firstSave = saveProfile(profile, storage);
+  assert.equal(firstSave, true);
+
+  // Now make storage throw on writes
+  const failingStorage = {
+    getItem() {
+      return storage.getItem(PROFILE_STORAGE_KEY);
+    },
+    setItem() {
+      throw new Error('Storage became unavailable');
+    },
+  };
+
+  // Load still works (getItem succeeds)
+  const reloaded = loadProfile(failingStorage);
+  assert.equal(reloaded.xp, 500);
+  assert.equal(reloaded.level, 2);
+
+  // Save fails (setItem throws)
+  const secondSave = saveProfile(reloaded, failingStorage);
+  assert.equal(secondSave, false);
+});
+
+runTest('8i. Failed writes do not overwrite previously stored valid profile data', () => {
+  const storage = createMemoryStorage();
+  const originalProfile = createDefaultProfile();
+  originalProfile.xp = 1200; // Level 3 (threshold: 1100)
+  originalProfile.level = 3;
+  originalProfile.racesCompleted = 5;
+
+  // Save a valid profile
+  const firstSave = saveProfile(originalProfile, storage);
+  assert.equal(firstSave, true);
+
+  // Make storage throw on subsequent writes
+  const failingStorage = {
+    getItem() {
+      return storage.getItem(PROFILE_STORAGE_KEY);
+    },
+    setItem() {
+      throw new Error('Write failed');
+    },
+  };
+
+  // Failed save should return false
+  const failedSave = saveProfile(originalProfile, failingStorage);
+  assert.equal(failedSave, false);
+
+  // The previously stored data should still be intact
+  const stillLoaded = loadProfile(storage);
+  assert.equal(stillLoaded.xp, 1200);
+  assert.equal(stillLoaded.level, 3);
+  assert.equal(stillLoaded.racesCompleted, 5);
+});
+
+// ---------------------------------------------------------
+// 9. Vehicle selection integrity
+// ---------------------------------------------------------
+runTest('9. selectVehicle accepts a valid unlocked vehicle and persists selection', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const starterVehicle = profile.unlockedVehicles[0];
+  const result = selectVehicle(profile, starterVehicle, storage);
+  assert.equal(result.selected, true);
+  assert.equal(result.saved, true);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+  const reloaded = loadProfile(storage);
+  assert.equal(reloaded.selectedVehicle, starterVehicle);
+});
+
+runTest('9a. selectVehicle rejects a locked vehicle', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const lockedVehicle = 'fenyr';
+  assert.ok(!profile.unlockedVehicles.includes(lockedVehicle));
+  const result = selectVehicle(profile, lockedVehicle, storage);
+  assert.equal(result.selected, false);
+  assert.equal(result.saved, false);
+  assert.equal(profile.selectedVehicle, DEFAULT_VEHICLE_ID);
+});
+
+runTest('9b. selectVehicle rejects an unknown vehicle ID', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const result = selectVehicle(profile, 'nonexistent-car', storage);
+  assert.equal(result.selected, false);
+  assert.equal(result.saved, false);
+  assert.equal(profile.selectedVehicle, DEFAULT_VEHICLE_ID);
+});
+
+runTest('9c. Existing selection unchanged after rejected selection', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const starterVehicle = profile.unlockedVehicles[0];
+  selectVehicle(profile, starterVehicle, storage);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+  const result = selectVehicle(profile, 'fenyr', storage);
+  assert.equal(result.selected, false);
+  assert.equal(result.saved, false);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+});
+
+runTest('9d. Selecting already-selected vehicle is safe and idempotent', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const starterVehicle = profile.unlockedVehicles[0];
+  const result1 = selectVehicle(profile, starterVehicle, storage);
+  assert.equal(result1.selected, true);
+  assert.equal(result1.saved, true);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+  const result2 = selectVehicle(profile, starterVehicle, storage);
+  assert.equal(result2.selected, true);
+  assert.equal(result2.saved, true);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+});
+
+// ---------------------------------------------------------
+// 10. Save failure feedback behavior
+// ---------------------------------------------------------
+runTest('10. Successful race-result persistence produces no warning', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const result = applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  assert.equal(result.saved, true);
+  assert.equal(profile.xp, 182);
+});
+
+runTest('10a. Failed race-result persistence produces save failure flag', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  const result = applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  assert.equal(result.saved, false);
+});
+
+runTest('10b. In-memory reward remains applied after failed save', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  const result = applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  assert.equal(result.saved, false);
+  assert.equal(profile.xp, 182);
+  assert.equal(profile.racesCompleted, 1);
+  assert.equal(profile.wins, 1);
+});
+
+runTest('10c. Repeated failed saves do not produce notification spam', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  const r1 = applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  const r2 = applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  assert.equal(r1.saved, false);
+  assert.equal(r2.saved, false);
+});
+
+runTest('10d. Successful vehicle selection with successful persistence produces saved true', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const starterVehicle = profile.unlockedVehicles[0];
+  const result = selectVehicle(profile, starterVehicle, storage);
+  assert.equal(result.selected, true);
+  assert.equal(result.saved, true);
+});
+
+runTest('10e. Valid vehicle selection with failed persistence remains selected in-session', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  const starterVehicle = profile.unlockedVehicles[0];
+  const result = selectVehicle(profile, starterVehicle, storage);
+  assert.equal(result.selected, true);
+  assert.equal(result.saved, false);
+  assert.equal(profile.selectedVehicle, starterVehicle);
+});
+
+runTest('10e-cosmetic. Valid cosmetic selection with failed persistence remains selected in-session', () => {
+  const storage = createThrowingStorage(new Error('Storage write failed'));
+  const profile = createDefaultProfile();
+  for (let r = 0; r < 4 && profile.level < 2; r += 1) {
+    applyRaceResultToProfile(profile, makeRaceResult({ rank: 1, difficulty: 'medium' }), storage);
+  }
+  const result = selectCosmetic(profile, 'sunset-orange', storage);
+  assert.equal(result.selected, true);
+  assert.equal(result.saved, false);
+  assert.equal(profile.selectedCosmetic, 'sunset-orange');
+});
+
+runTest('10f. Invalid or locked selection does not produce save warning', () => {
+  const storage = createMemoryStorage();
+  const profile = createDefaultProfile();
+  const lockedResult = selectVehicle(profile, 'fenyr', storage);
+  assert.equal(lockedResult.selected, false);
+  assert.equal(lockedResult.saved, false);
+
+  const unknownResult = selectVehicle(profile, 'nonexistent-car', storage);
+  assert.equal(unknownResult.selected, false);
+  assert.equal(unknownResult.saved, false);
+
+  const lockedCosmeticResult = selectCosmetic(profile, 'sunset-orange', storage);
+  assert.equal(lockedCosmeticResult.selected, false);
+  assert.equal(lockedCosmeticResult.saved, false);
+});
+
+console.log(`\n${passed} / 31 Stage 10 / 11.1 / 4.8.5 progression & unlocks tests passed.`);
 

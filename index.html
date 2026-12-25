@@ -10,6 +10,58 @@
     <link rel="stylesheet" href="./style.css" />
   </head>
   <body>
+    <!-- STARTUP LOADING SCREEN -->
+<section id="loading-screen" class="screen loading-screen" aria-label="Loading DrawRace">
+  <div class="loading-content">
+    <div class="loading-logo">
+      <div class="logo-lockup">
+        <div class="logo-row logo-row--top">
+          <span class="logo-word logo-word--track">Track</span>
+          <svg class="logo-flag" viewBox="0 0 64 46" aria-hidden="true">
+            <g transform="skewX(-14) translate(8, 2)">
+              <rect x="0" y="0" width="46" height="32" rx="4" fill="#FFFFFF" stroke="#082858" stroke-width="4" />
+              <rect x="2" y="2" width="10.5" height="9.5" fill="#122038" />
+              <rect x="23" y="2" width="10.5" height="9.5" fill="#122038" />
+              <rect x="12.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+              <rect x="33.5" y="11.5" width="10.5" height="9.5" fill="#122038" />
+              <rect x="2" y="21" width="10.5" height="9" fill="#122038" />
+              <rect x="23" y="21" width="10.5" height="9" fill="#122038" />
+            </g>
+          </svg>
+        </div>
+        <div class="logo-row logo-row--bottom">
+          <span class="logo-word logo-word--racer">Racer</span>
+        </div>
+      </div>
+    </div>
+    <div class="loading-bottom">
+      <div class="loading-row">
+        <div class="loading-badge">DRAW . RACE . WIN!</div>
+        <div class="loading-status" id="loading-status">Starting DrawRace…</div>
+      </div>
+      <div class="loading-indicator">
+        <div class="loading-line"></div>
+      </div>
+    </div>
+  </div>
+  <div class="loading-bottom-overlay"></div>
+</section>
+
+<!-- Mobile portrait orientation guidance overlay -->
+<div id="rotate-overlay" class="rotate-overlay" aria-hidden="true" role="alert">
+  <div class="rotate-content">
+    <div class="rotate-phone">
+      <div class="rotate-screen"></div>
+      <div class="rotate-bar"></div>
+    </div>
+    <div class="rotate-arrow"></div>
+    <h2 class="rotate-title">ROTATE YOUR DEVICE</h2>
+    <p class="rotate-subtitle">Turn your phone sideways to enter the race.</p>
+  </div>
+</div>
+
+<div id="save-notice" class="save-notice hidden" aria-live="polite" role="alert" aria-atomic="true">Progress couldn't be saved. Your progress is available for this session only.</div>
+
     <!-- MENU STATE -->
     <section id="menu-screen" class="screen menu-screen" aria-label="Main Menu">
       <!-- Phase 4.7.1: Live 3D stylized arcade racing world backdrop -->
@@ -44,12 +96,12 @@
 
         <!-- Phase 4.7.3: Stylized Arcade + Modern Cinematic right-side menu dock -->
         <nav class="menu-actions" aria-label="Menu Actions">
-          <button id="btn-menu-play" class="btn btn--cta-yellow menu-btn-play" type="button">
+          <button id="btn-menu-play" class="btn btn--cta-yellow menu-btn-play touch-hit-area" type="button">
             <img class="btn-icon btn-icon--dark" src="./assets/ui/play.svg" alt="" aria-hidden="true" />
             <span>Play</span>
           </button>
 
-          <button id="btn-menu-profile" class="btn menu-btn-garage" type="button">
+          <button id="btn-menu-profile" class="btn menu-btn-garage touch-hit-area" type="button">
             <span class="menu-btn-garage-main">
               <svg
                 class="btn-icon"
@@ -71,7 +123,7 @@
           </button>
 
           <div class="menu-utility-row">
-            <button id="btn-menu-settings" class="btn menu-btn-util" type="button">
+            <button id="btn-menu-settings" class="btn menu-btn-util touch-hit-area" type="button">
               <svg
                 class="btn-icon"
                 viewBox="0 0 24 24"
@@ -88,7 +140,7 @@
               <span>Settings</span>
             </button>
 
-            <button id="btn-menu-help" class="btn menu-btn-util" type="button">
+            <button id="btn-menu-help" class="btn menu-btn-util touch-hit-area" type="button">
               <svg
                 class="btn-icon"
                 viewBox="0 0 24 24"
@@ -191,9 +243,9 @@
           <!-- Full-Width Bottom Vehicle Selector Strip -->
           <footer id="showroom-bottom-bar" class="showroom-bottom-bar">
             <div class="showroom-strip-inner">
-              <button id="garage-prev-car" class="showroom-arrow-btn" type="button" aria-label="Previous car">&#8249;</button>
+              <button id="garage-prev-car" class="showroom-arrow-btn touch-hit-area" type="button" aria-label="Previous car">&#8249;</button>
               <div id="garage-carousel-dots" class="showroom-carousel-strip" role="tablist" aria-label="Vehicle Roster Carousel"></div>
-              <button id="garage-next-car" class="showroom-arrow-btn" type="button" aria-label="Next car">&#8250;</button>
+              <button id="garage-next-car" class="showroom-arrow-btn touch-hit-area" type="button" aria-label="Next car">&#8250;</button>
             </div>
             <div class="showroom-strip-meta">
               <span class="showroom-orbit-hint">Drag car to rotate &bull; Arrows or scroll to browse</span>
@@ -208,7 +260,7 @@
         <div class="modal-card">
           <h2 id="settings-title" class="modal-title">Settings</h2>
           <div class="modal-body">
-            <button id="btn-sound-toggle" class="btn btn--primary btn--sound" type="button" aria-pressed="true">
+            <button id="btn-sound-toggle" class="btn btn--primary btn--sound touch-hit-area" type="button" aria-pressed="true">
               <img id="icon-sound-on" class="btn-icon btn-icon--white" src="./assets/ui/volume-2.svg" alt="" aria-hidden="true" />
               <svg
                 id="icon-sound-off"
@@ -226,10 +278,15 @@
                 <line x1="23" y1="9" x2="17" y2="15" />
                 <line x1="17" y1="9" x2="23" y2="15" />
               </svg>
-              <span id="sound-state-label">Sound: ON</span>
-            </button>
+<span id="sound-state-label">Sound: ON</span>
+              </button>
 
-            <div id="settings-volume-group" class="settings-volumes">
+              <!-- Haptics toggle (only shown on supported devices) -->
+              <button id="btn-haptics-toggle" class="btn btn--primary btn--sound touch-hit-area" type="button" aria-pressed="true" hidden>
+                <span id="haptics-state-label">Haptics: ON</span>
+              </button>
+
+              <div id="settings-volume-group" class="settings-volumes">
               <div class="volume-control">
                 <div class="volume-header">
                   <label class="volume-label" for="slider-music-volume">Music Volume</label>
@@ -237,7 +294,7 @@
                 </div>
                 <input
                   id="slider-music-volume"
-                  class="volume-slider"
+                  class="volume-slider touch-hit-area"
                   type="range"
                   min="0"
                   max="100"
@@ -254,7 +311,7 @@
                 </div>
                 <input
                   id="slider-sfx-volume"
-                  class="volume-slider"
+                  class="volume-slider touch-hit-area"
                   type="range"
                   min="0"
                   max="100"
@@ -293,6 +350,111 @@
           </div>
         </div>
       </div>
+    </section>
+
+    <!-- RACE SETUP STATE -->
+    <section id="race-setup-screen" class="screen race-setup-screen" aria-label="Race Setup" hidden>
+      <header class="race-setup-header">
+        <img class="race-setup-scenery" src="./assets/images/loading-bg.webp" alt="" aria-hidden="true" decoding="async">
+        <button id="btn-race-setup-back" class="btn btn--secondary race-setup-btn-back touch-hit-area" type="button" aria-label="Back to Main Menu">
+          <svg class="race-setup-back-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="19" y1="12" x2="5" y2="12" />
+            <polyline points="12 19 5 12 12 5" />
+          </svg>
+          <span>Back</span>
+        </button>
+        <div class="race-setup-title-wrap">
+          <h1 class="race-setup-title">RACE SETUP</h1>
+          <svg class="race-setup-checkered" viewBox="0 0 24 24" aria-hidden="true">
+            <defs>
+              <pattern id="race-setup-checkers" width="4" height="4" patternUnits="userSpaceOnUse">
+                <rect width="2" height="2" fill="#FFFFFF"/>
+                <rect x="2" y="2" width="2" height="2" fill="#FFFFFF"/>
+              </pattern>
+            </defs>
+            <path d="M5 3v18" fill="none" stroke="#FFFFFF" stroke-width="2.4" stroke-linecap="round"/>
+            <path d="M5 4h14l-3 4 3 4H5z" fill="url(#race-setup-checkers)" stroke="#FFFFFF" stroke-width="1.2" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="race-setup-spacer"></div>
+      </header>
+
+      <div class="race-setup-main">
+        <!-- World Selection -->
+        <div class="race-setup-section race-setup-section--worlds">
+          <div class="race-setup-section-label">SELECT WORLD</div>
+          <div id="race-setup-world-grid" class="race-setup-world-grid" role="radiogroup" aria-labelledby="race-setup-world-label" aria-label="Select World"></div>
+        </div>
+
+        <!-- Vehicle Showcase -->
+        <aside class="race-setup-vehicle-preview">
+          <div class="race-setup-vehicle-header">
+            <span class="race-setup-vehicle-label">VEHICLE</span>
+            <div class="race-setup-vehicle-accent" id="race-setup-vehicle-accent"></div>
+          </div>
+          <div class="race-setup-vehicle-silhouette-wrap">
+            <img class="race-setup-vehicle-silhouette" id="race-setup-vehicle-silhouette" alt="" decoding="async">
+          </div>
+          <div class="race-setup-vehicle-name" id="race-setup-vehicle-name">Strada Coupe</div>
+          <div class="race-setup-vehicle-class" id="race-setup-vehicle-class">Street</div>
+          <div class="race-setup-stat-grid">
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Speed</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-speed"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Accel</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-accel"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Handling</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-handling"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Grip</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-grip"></div></div>
+            </div>
+            <div class="race-setup-stat-row">
+              <span class="race-setup-stat-label">Boost</span>
+              <div class="race-setup-stat-bar"><div class="race-setup-stat-fill" id="race-setup-stat-boost"></div></div>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <!-- Controls: Difficulty, Laps, Time of Day -->
+      <div class="race-setup-controls">
+        <div class="race-setup-panel race-setup-panel--difficulty">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">DIFFICULTY</span>
+          </div>
+          <div id="race-setup-difficulty-grid" class="race-setup-difficulty-grid" role="radiogroup" aria-labelledby="race-setup-difficulty-label" aria-label="Select Difficulty"></div>
+        </div>
+
+        <div class="race-setup-panel race-setup-panel--laps">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">LAPS</span>
+          </div>
+          <div id="race-setup-lap-grid" class="race-setup-lap-grid" role="radiogroup" aria-labelledby="race-setup-laps-label" aria-label="Select Laps"></div>
+        </div>
+
+        <div class="race-setup-panel race-setup-panel--time">
+          <div class="race-setup-panel-head">
+            <span class="race-setup-panel-label">TIME OF DAY</span>
+          </div>
+          <div id="race-setup-time-grid" class="race-setup-time-grid" role="radiogroup" aria-labelledby="race-setup-time-label" aria-label="Select Time of Day"></div>
+        </div>
+      </div>
+
+      <footer class="race-setup-footer">
+        <img class="race-setup-track-scenery" src="./assets/images/loading-bg.webp" alt="" aria-hidden="true" decoding="async">
+        <button id="btn-race-setup-continue" class="btn btn--cta-yellow race-setup-btn-continue touch-hit-area" type="button">
+          <span>Continue</span>
+          <svg class="race-setup-continue-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="9 5 16 12 9 19" />
+          </svg>
+        </button>
+      </footer>
     </section>
 
     <!-- DRAW STATE -->
@@ -335,65 +497,6 @@
       </div>
 
       <footer class="draw-hud draw-hud--bottom">
-        <div class="draw-setup-row draw-setup-row--world">
-          <div class="race-control-strip">
-            <div class="draw-setup-group draw-metal-panel draw-metal-panel--world">
-              <div class="draw-panel-head">
-                <span class="draw-panel-rivet" aria-hidden="true"></span>
-                <span id="environment-selector-label" class="draw-setup-label draw-setup-label--world">CHOOSE WORLD</span>
-                <span class="draw-panel-rivet" aria-hidden="true"></span>
-              </div>
-              <div id="environment-selector" class="difficulty-selector env-selector" role="radiogroup" aria-labelledby="environment-selector-label">
-                <button type="button" class="diff-btn env-btn is-selected" data-env="auto" role="radio" aria-checked="true">Auto</button>
-                <button type="button" class="diff-btn env-btn" data-env="alpine" role="radio" aria-checked="false">Alpine Pass</button>
-                <button type="button" class="diff-btn env-btn" data-env="desert" role="radio" aria-checked="false">Canyon Desert</button>
-                <button type="button" class="diff-btn env-btn" data-env="forest" role="radio" aria-checked="false">Emerald Forest</button>
-                <button type="button" class="diff-btn env-btn" data-env="coastal" role="radio" aria-checked="false">Coastal Circuit</button>
-              </div>
-            </div>
-
-            <div class="draw-setup-group draw-metal-panel draw-metal-panel--time">
-              <div class="draw-panel-head">
-                <span class="draw-panel-rivet" aria-hidden="true"></span>
-                <span id="time-selector-label" class="draw-setup-label draw-setup-label--world">TIME</span>
-                <span class="draw-panel-rivet" aria-hidden="true"></span>
-              </div>
-              <div id="time-selector" class="difficulty-selector time-selector" role="radiogroup" aria-labelledby="time-selector-label">
-                <button type="button" class="diff-btn time-btn" data-time="auto" role="radio" aria-checked="false">Auto</button>
-                <button type="button" class="diff-btn time-btn" data-time="day" role="radio" aria-checked="false">
-                  <svg class="time-btn-icon time-btn-icon--day" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="4" fill="currentColor" />
-                    <line x1="12" y1="2" x2="12" y2="5" />
-                    <line x1="12" y1="19" x2="12" y2="22" />
-                    <line x1="4.9" y1="4.9" x2="7.1" y2="7.1" />
-                    <line x1="16.9" y1="16.9" x2="19.1" y2="19.1" />
-                    <line x1="2" y1="12" x2="5" y2="12" />
-                    <line x1="19" y1="12" x2="22" y2="12" />
-                    <line x1="4.9" y1="19.1" x2="7.1" y2="16.9" />
-                    <line x1="16.9" y1="7.1" x2="19.1" y2="4.9" />
-                  </svg>
-                  <span>Day</span>
-                </button>
-                <button type="button" class="diff-btn time-btn" data-time="night" role="radio" aria-checked="false">
-                  <svg class="time-btn-icon time-btn-icon--night" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                    <path d="M21 12.8A8.5 8.5 0 1 1 11.2 3a6.8 6.8 0 0 0 9.8 9.8Z" />
-                  </svg>
-                  <span>Night</span>
-                </button>
-                <button type="button" class="diff-btn time-btn is-selected" data-time="cycle" role="radio" aria-checked="true">
-                  <svg class="time-btn-icon time-btn-icon--cycle" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                    <path d="M21 12a9 9 0 0 0-15.5-6.3L3 8" />
-                    <path d="M3 3v5h5" />
-                    <path d="M3 12a9 9 0 0 0 15.5 6.3L21 16" />
-                    <path d="M16 16h5v5" />
-                  </svg>
-                  <span>Cycle</span>
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
         <div class="draw-setup-row draw-setup-row--actions">
           <button id="btn-clear" class="btn btn--secondary draw-btn-clear" type="button">
             <svg
@@ -414,25 +517,6 @@
             </svg>
             <span>Clear</span>
           </button>
-
-          <div class="draw-metal-panel draw-metal-panel--diff">
-            <span class="draw-subpanel-title">DIFFICULTY</span>
-            <div id="difficulty-selector" class="difficulty-selector" role="radiogroup" aria-label="Race Difficulty">
-              <button type="button" class="diff-btn" data-difficulty="easy" role="radio" aria-checked="false">Easy</button>
-              <button type="button" class="diff-btn is-selected" data-difficulty="medium" role="radio" aria-checked="true">Medium</button>
-              <button type="button" class="diff-btn" data-difficulty="hard" role="radio" aria-checked="false">Hard</button>
-              <button type="button" class="diff-btn diff-btn--elite" data-difficulty="elite" role="radio" aria-checked="false">Elite</button>
-            </div>
-          </div>
-
-          <div class="draw-metal-panel draw-metal-panel--lap">
-            <span class="draw-subpanel-title">LAP</span>
-            <div id="lap-selector" class="difficulty-selector lap-selector" role="radiogroup" aria-label="Race Laps">
-              <button type="button" class="diff-btn lap-btn" data-laps="1" role="radio" aria-checked="false">1 Lap</button>
-              <button type="button" class="diff-btn lap-btn is-selected" data-laps="3" role="radio" aria-checked="true">3 Laps</button>
-              <button type="button" class="diff-btn lap-btn" data-laps="5" role="radio" aria-checked="false">5 Laps</button>
-            </div>
-          </div>
 
           <button id="btn-race" class="btn btn--primary draw-btn-race" type="button" disabled>
             <svg
@@ -517,7 +601,7 @@
         <div class="race-hud-left">
           <button
             id="btn-race-exit"
-            class="race-icon-btn"
+            class="race-icon-btn touch-hit-area"
             type="button"
             aria-label="Exit to Draw Track"
             title="Exit to Draw Track"
@@ -606,12 +690,12 @@
 
       <!-- Bottom-left multi-touch steering buttons (>= 72px each) -->
       <div id="steer-controls" class="steer-controls">
-        <button id="btn-steer-left" class="touch-ctrl steer-btn" type="button" aria-label="Steer Left">
+        <button id="btn-steer-left" class="touch-ctrl steer-btn touch-hit-area" type="button" aria-label="Steer Left">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="15 18 9 12 15 6" />
           </svg>
         </button>
-        <button id="btn-steer-right" class="touch-ctrl steer-btn" type="button" aria-label="Steer Right">
+        <button id="btn-steer-right" class="touch-ctrl steer-btn touch-hit-area" type="button" aria-label="Steer Right">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <polyline points="9 18 15 12 9 6" />
           </svg>
@@ -676,7 +760,7 @@
         </div>
 
         <div class="pedal-controls">
-          <button id="btn-pedal-brake" class="touch-ctrl pedal-btn pedal-btn--brake" type="button" aria-label="Brake or Reverse">
+          <button id="btn-pedal-brake" class="touch-ctrl pedal-btn pedal-btn--brake touch-hit-area" type="button" aria-label="Brake or Reverse">
             <span class="pedal-tread pedal-tread--brake" aria-hidden="true">
               <i></i><i></i><i></i><i></i>
             </span>
@@ -684,7 +768,7 @@
               <span class="pedal-label">BRAKE</span>
             </span>
           </button>
-          <button id="btn-pedal-gas" class="touch-ctrl pedal-btn pedal-btn--gas" type="button" aria-label="Accelerate">
+          <button id="btn-pedal-gas" class="touch-ctrl pedal-btn pedal-btn--gas touch-hit-area" type="button" aria-label="Accelerate">
             <span class="pedal-tread pedal-tread--gas" aria-hidden="true">
               <i></i><i></i><i></i><i></i>
             </span>

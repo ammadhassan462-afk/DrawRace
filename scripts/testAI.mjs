@@ -850,12 +850,14 @@ runTest('14. Stage 8.2: BotPool assigns diverse stable personalities, preserves 
   pool.dispose();
   mat.dispose();
 
-  // Verify pre-race selector markup in index.html defaults cleanly to Medium
+  // Verify pre-race selector markup defaults cleanly to Medium
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="difficulty-selector"/, 'Pre-race difficulty selector must exist in index.html');
-  assert.match(html, /data-difficulty="easy"/, 'Easy option must exist');
-  assert.match(html, /class="diff-btn is-selected"\s+data-difficulty="medium"[^>]*aria-checked="true"/, 'Medium must be default selected option');
-  assert.match(html, /data-difficulty="hard"/, 'Hard option must exist');
+  const setupSrc = fs.readFileSync(new URL('../src/raceSetup.js', import.meta.url), 'utf8');
+  assert.match(html, /id="race-setup-difficulty-grid"/, 'Pre-race difficulty selector must exist in Race Setup screen');
+  assert.match(setupSrc, /'easy'/, 'Easy option must exist in DIFFICULTY_IDS');
+  assert.match(setupSrc, /let selectedDifficulty = normalizeDifficulty\('medium'\)/, 'Medium must be default selected difficulty');
+  assert.match(setupSrc, /'hard'/, 'Hard option must exist in DIFFICULTY_IDS');
+  assert.match(setupSrc, /'elite'/, 'Elite option must exist in DIFFICULTY_IDS');
 });
 
 // ---------------------------------------------------------
@@ -1168,8 +1170,10 @@ runTest('22. Stage 8.4/8.5: Elite exists & survives restart, Medium stays defaul
 
   // Pre-race UI selector contains Elite while Medium remains default
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /data-difficulty="elite"/, 'Elite button must exist in difficulty selector');
-  assert.match(html, /class="diff-btn is-selected"\s+data-difficulty="medium"[^>]*aria-checked="true"/, 'Medium must remain default selected');
+  const setupSrc = fs.readFileSync(new URL('../src/raceSetup.js', import.meta.url), 'utf8');
+  assert.match(html, /id="race-setup-difficulty-grid"/, 'Race Setup screen must include difficulty selector');
+  assert.match(setupSrc, /'elite'/, 'Elite button must exist in Race Setup difficulty selector');
+  assert.match(setupSrc, /let selectedDifficulty = normalizeDifficulty\('medium'\)/, 'Medium must remain default selected');
 });
 
 // ---------------------------------------------------------

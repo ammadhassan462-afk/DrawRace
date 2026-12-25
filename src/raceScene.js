@@ -71,6 +71,38 @@ const _mapPos = new THREE.Vector3();
 const _projScratch = { t: 0, lateralDist: 0, tanX: 0, tanZ: -1 };
 const _frameInput = { left: false, right: false, accel: false, brake: false, drift: false, steer: 0 };
 const _audioDriveScratch = { isAccelerating: false, isBraking: false, isBoosting: false };
+
+// Dev-only frustum diagnostics scratch — pre-allocated, zero allocations per capture.
+const _devFrustum = new THREE.Frustum();
+const _devViewProj = new THREE.Matrix4();
+const _devBox = new THREE.Box3();
+const _devBox2 = new THREE.Box3();
+
+// Dev-only diagnostics: captured once on setup and once on first frame.
+// Populated only in development mode; zero cost in production builds.
+const _devDiag = {
+  captures: 0,
+  maxCaptures: 2,
+  rendererSize: { w: 0, h: 0 },
+  rendererDpr: 0,
+  glVendor: '',
+  glRenderer: '',
+  glVersion: '',
+  cameraPos: { x: 0, y: 0, z: 0 },
+  cameraFov: 0,
+  cameraAspect: 0,
+  cameraNear: 0,
+  cameraFar: 0,
+  sceneChildren: 0,
+  sceneBgColor: 0,
+  fogNear: 0,
+  fogFar: 0,
+  playerPos: { x: 0, y: 0, z: 0 },
+  playerSpeed: 0,
+  isMobileViewport: false,
+  frustumPlayerInside: false,
+  frustumRoadInside: false,
+};
 const _colInfo = {
   severity: 0,
   closingSpeed: 0,
@@ -244,6 +276,10 @@ export class RaceScene {
     this._contextLost = false;
     this._rafId = null;
     this._lastTime = 0;
+    this._lastWidth = 0;
+    this._lastHeight = 0;
+    this._lastDpr = 0;
+    this._orientationRafId = null;
 
     // Throttled HUD caches (update DOM only when integer/boolean changes)
     this._lastDisplayedKmh = -1;
@@ -277,6 +313,11 @@ export class RaceScene {
     this._boostVisualAlpha = 0;
     this._boostVisualClock = 0;
     this._boostKickTimer = 0;
+
+    // Interruption reason tracking (Set). Gameplay is paused while any reason
+    // is active. Reasons: 'document-hidden', 'window-blur'. Set is zero-allocation
+    // per-frame (only mutated on visibility/blur/focus events, not in _tick).
+    this._interruptionReasons = new Set();
 
     // Free-roam player state with selected vehicle performance profile
     this._playerVehicle = getVehicleById(callbacks.vehicleId || DEFAULT_VEHICLE_ID);
@@ -375,6 +416,7 @@ export class RaceScene {
       { usePlaceholder: false },
     );
     this.playerCarMesh = this._playerVehicleRig.root;
+    this.cameraRig.setVehicleRig(this._playerVehicleRig);
     this.scene.add(this.playerCarMesh);
 
     this.botPool = new BotPool(this.scene, this.sharedCarMat);
@@ -510,19 +552,28 @@ export class RaceScene {
 
     // 8. Bind keyboard, multi-touch buttons, blur/visibility, resize, and WebGL context listeners
     this._onResize = this._handleResize.bind(this);
+    this._onOrientationChange = this._handleOrientationChange.bind(this);
     this._onKeyDown = this._handleKeyDown.bind(this);
     this._onKeyUp = this._handleKeyUp.bind(this);
+    this._onBlur = this._handleWindowBlur.bind(this);
+    this._onFocus = this._handleWindowFocus.bind(this);
     this._onClearInputs = this._clearAllInputs.bind(this);
     this._onVisibilityChange = this._handleVisibilityChange.bind(this);
+    this._onPageHide = this._handlePageHide.bind(this);
+    this._onPageShow = this._handlePageShow.bind(this);
     this._onContextLost = this._handleContextLost.bind(this);
     this._onContextRestored = this._handleContextRestored.bind(this);
     this._onTick = this._tick.bind(this);
 
     window.addEventListener('resize', this._onResize);
+    window.addEventListener('orientationchange', this._onOrientationChange);
     window.addEventListener('keydown', this._onKeyDown);
     window.addEventListener('keyup', this._onKeyUp);
-    window.addEventListener('blur', this._onClearInputs);
+    window.addEventListener('blur', this._onBlur);
+    window.addEventListener('focus', this._onFocus);
     document.addEventListener('visibilitychange', this._onVisibilityChange);
+    window.addEventListener('pagehide', this._onPageHide);
+    window.addEventListener('pageshow', this._onPageShow);
     this.canvas.addEventListener('webglcontextlost', this._onContextLost);
     this.canvas.addEventListener('webglcontextrestored', this._onContextRestored);
 
@@ -533,6 +584,9 @@ export class RaceScene {
 
     // Initialize starting grid and enter COUNTDOWN
     this.restartRace();
+
+    // Dev-only: capture renderer/camera/scene/frustum snapshot once on setup.
+    this._captureDevDiagnostics();
 
     this._lastTime = performance.now();
     this._rafId = requestAnimationFrame(this._onTick);
@@ -686,10 +740,78 @@ export class RaceScene {
     this._emitControlsVisual(false, false, false, false);
   }
 
+  /**
+   * Register an interruption reason and pause gameplay. Idempotent per reason
+   * (a Set). While any reason is active, _tick() skips all simulation.
+   * @param {string} reason - e.g. 'document-hidden' or 'window-blur'
+   */
+  pause(reason) {
+    if (this._disposed) return;
+    this._interruptionReasons.add(reason);
+    this._clearAllInputs();
+    if (this.callbacks.onPause) {
+      this.callbacks.onPause();
+    }
+  }
+
+  /**
+   * Clear an interruption reason. When the last reason clears, gameplay resumes
+   * on the next _tick() frame (frame timestamp is reset to prevent dt explosion).
+   * @param {string} reason - e.g. 'document-hidden' or 'window-blur'
+   */
+  resume(reason) {
+    if (this._disposed) return;
+    this._interruptionReasons.delete(reason);
+    if (this._interruptionReasons.size === 0) {
+      // Reset the frame timestamp so accumulated hidden-tab time never enters
+      // the next physics update. Prevents vehicle teleport / timer jumps.
+      this._lastTime = performance.now();
+      if (this.callbacks.onResume) {
+        this.callbacks.onResume();
+      }
+    }
+  }
+
+  /**
+   * True while any interruption reason is active. Gameplay is frozen but the
+   * RAF loop and renderer continue (last frame held).
+   * @type {boolean}
+   */
+  get _isPaused() {
+    return this._interruptionReasons.size > 0;
+  }
+
   _handleVisibilityChange() {
     if (document.hidden) {
-      this._clearAllInputs();
+      this.pause('document-hidden');
+    } else {
+      this.resume('document-hidden');
     }
+  }
+
+  _handleWindowBlur() {
+    this.pause('window-blur');
+  }
+
+  _handleWindowFocus() {
+    this.resume('window-blur');
+  }
+
+  /**
+   * PageHide fires when the browser unloads or backgrounds the page (e.g. user
+   * switches apps on Android). Pause gameplay and release held inputs so nothing
+   * continues invisibly while backgrounded.
+   */
+  _handlePageHide() {
+    this.pause('pagehide');
+  }
+
+  /**
+   * PageShow fires when the page becomes visible again after a pagehide.
+   * Resume only if no other interruption reasons are active.
+   */
+  _handlePageShow() {
+    this.resume('pagehide');
   }
 
   _emitControlsVisual(left, right, accel, brake) {
@@ -2806,6 +2928,10 @@ export class RaceScene {
     const width = Math.max(1, window.innerWidth);
     const height = Math.max(1, window.innerHeight);
     const dpr = Math.min(window.devicePixelRatio || 1, CONFIG.maxDpr);
+    if (width === this._lastWidth && height === this._lastHeight && dpr === this._lastDpr) return;
+    this._lastWidth = width;
+    this._lastHeight = height;
+    this._lastDpr = dpr;
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.renderer.setPixelRatio(dpr);
@@ -2813,6 +2939,26 @@ export class RaceScene {
     if (this._smokePoints && this._smokePoints.material && this._smokePoints.material.uniforms) {
       this._smokePoints.material.uniforms.uScale.value = dpr * Math.max(300, height) * 0.55;
     }
+  }
+
+  /**
+   * Orientation-change resize path.
+   * `orientationchange` fires before the browser has finalised the new viewport
+   * dimensions, so reading `window.innerWidth`/`innerHeight` synchronously can
+   * yield stale values. A single `requestAnimationFrame` callback runs after the
+   * browser's layout step, at which point the dimensions are settled. It is
+   * one-shot (not polling): any earlier pending reschedule is cancelled so at
+   * most one resize is ever queued, and the existing `_handleResize` dimension
+   * guard suppresses it entirely when nothing actually changed.
+   */
+  _handleOrientationChange() {
+    if (this._orientationRafId !== null) {
+      cancelAnimationFrame(this._orientationRafId);
+    }
+    this._orientationRafId = requestAnimationFrame(() => {
+      this._orientationRafId = null;
+      this._handleResize();
+    });
   }
 
   _handleKeyDown(event) {
@@ -2873,8 +3019,89 @@ export class RaceScene {
     this._headlights.update(_headlightPlayerInfo, this.botPool ? this.botPool.bots : null);
   }
 
+  /**
+   * Dev-only: capture a snapshot of renderer, camera, scene, and frustum state.
+   * Called once on construction and once on the first render frame.
+   * Zero allocations in the production path (guarded by import.meta.env.DEV).
+   */
+  _captureDevDiagnostics() {
+    if (!import.meta.env.DEV || _devDiag.captures >= _devDiag.maxCaptures) return;
+    _devDiag.captures += 1;
+
+    const cam = this.camera;
+    const rect = this.canvas.getBoundingClientRect();
+
+    _devDiag.rendererSize.w = rect.width;
+    _devDiag.rendererSize.h = rect.height;
+    _devDiag.rendererDpr = this.renderer.getPixelRatio();
+
+    const gl = this.renderer.getContext();
+    if (gl) {
+      _devDiag.glVendor = gl.getParameter(gl.VENDOR) || '';
+      _devDiag.glRenderer = gl.getParameter(gl.RENDERER) || '';
+      _devDiag.glVersion = gl.getParameter(gl.VERSION) || '';
+    }
+    _devDiag.cameraPos.x = cam.position.x;
+    _devDiag.cameraPos.y = cam.position.y;
+    _devDiag.cameraPos.z = cam.position.z;
+    _devDiag.cameraFov = cam.fov;
+    _devDiag.cameraAspect = cam.aspect;
+    _devDiag.cameraNear = cam.near;
+    _devDiag.cameraFar = cam.far;
+    _devDiag.sceneChildren = this.scene.children.length;
+    _devDiag.sceneBgColor = this.scene.background ? this.scene.background.getHex() : 0;
+    _devDiag.fogNear = this.scene.fog ? this.scene.fog.near : 0;
+    _devDiag.fogFar = this.scene.fog ? this.scene.fog.far : 0;
+    _devDiag.playerPos.x = this.player.x;
+    _devDiag.playerPos.y = this.player.y || 0;
+    _devDiag.playerPos.z = this.player.z;
+    _devDiag.playerSpeed = this.player.speed;
+    _devDiag.isMobileViewport = rect.width > rect.height && rect.height <= 540 && rect.width / rect.height > 1.5;
+
+    // Frustum check: bounding-volume intersection (not just origin point).
+    // A vehicle origin can lie outside the frustum while part of the vehicle
+    // remains visible, so test the full bounding box. Same for the road.
+    try {
+      cam.updateMatrixWorld();
+      _devViewProj.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse);
+      _devFrustum.setFromProjectionMatrix(_devViewProj);
+
+      // Player vehicle bounding-box check
+      _devBox.setFromObject(this.playerCarMesh);
+      _devDiag.frustumPlayerInside = _devFrustum.intersectsBox(_devBox);
+
+      // Road geometry bounding-box check
+      if (this.track && this.track.group) {
+        _devBox2.setFromObject(this.track.group);
+        _devDiag.frustumRoadInside = _devFrustum.intersectsBox(_devBox2);
+      } else {
+        _devDiag.frustumRoadInside = false;
+      }
+    } catch (err) {
+      console.warn('[TrackRacer DevDiag] frustum capture failed:', err);
+    }
+
+    // Log once — not continuous.
+    console.log('[TrackRacer DevDiag]', JSON.stringify(_devDiag, null, 2));
+  } catch (err) {
+    // Diagnostic capture must never prevent game initialization.
+    console.warn('[TrackRacer DevDiag] capture failed:', err);
+  }
+
   _tick(now) {
     if (this._disposed || this._contextLost) return;
+
+    // Dev-only: capture renderer/camera/scene/frustum snapshot on first frame.
+    this._captureDevDiagnostics();
+
+    // Pause guard: freeze all gameplay simulation while any interruption reason
+    // is active. Keep the RAF loop alive and reset the timestamp so accumulated
+    // hidden-tab time never enters the next physics update.
+    if (this._isPaused) {
+      this._lastTime = now;
+      this._rafId = requestAnimationFrame(this._onTick);
+      return;
+    }
 
     const rawDt = (now - this._lastTime) * 0.001;
     this._lastTime = now;
@@ -3132,6 +3359,19 @@ export class RaceScene {
     // Render frame
     this.renderer.render(this.scene, this.camera);
 
+    // Dev-only: check for WebGL errors once after first render (mobile GPU compatibility).
+    // `gl.getError()` forces a GPU sync, so it must not run every frame.
+    if (import.meta.env.DEV && !this._webGLDiagDone) {
+      this._webGLDiagDone = true;
+      const gl = this.renderer.getContext();
+      if (gl) {
+        const err = gl.getError();
+        if (err !== gl.NO_ERROR) {
+          console.warn('[TrackRacer DevDiag] WebGL error after render: 0x' + err.toString(16));
+        }
+      }
+    }
+
     // Dev-only perf overlay & tuning panel telemetry update
     if (import.meta.env.DEV) {
       if (this._devTuningPanel) {
@@ -3168,10 +3408,17 @@ export class RaceScene {
     }
 
     window.removeEventListener('resize', this._onResize);
+    window.removeEventListener('orientationchange', this._onOrientationChange);
+    if (this._orientationRafId !== null) {
+      cancelAnimationFrame(this._orientationRafId);
+      this._orientationRafId = null;
+    }
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     window.removeEventListener('blur', this._onClearInputs);
     document.removeEventListener('visibilitychange', this._onVisibilityChange);
+    window.removeEventListener('pagehide', this._onPageHide);
+    window.removeEventListener('pageshow', this._onPageShow);
     this.canvas.removeEventListener('webglcontextlost', this._onContextLost);
     this.canvas.removeEventListener('webglcontextrestored', this._onContextRestored);
 

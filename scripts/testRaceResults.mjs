@@ -401,8 +401,10 @@ runTest('6. Stage 4.5.3: 1/3/5 lap selection, exact finish triggers for player &
 
   // Verify UI lap selector, dynamic HUD total & RaceScene wiring (zero hardcoded CONFIG.totalLaps left in RaceScene)
   const html = fs.readFileSync(new URL('../index.html', import.meta.url), 'utf8');
-  assert.match(html, /id="lap-selector"/, 'Pre-race lap selector must exist on DRAW screen');
-  assert.match(html, /data-laps="1"[\s\S]*data-laps="3"[\s\S]*data-laps="5"/, 'Lap selector must offer 1, 3, and 5 laps');
+  const setupSrc = fs.readFileSync(new URL('../src/raceSetup.js', import.meta.url), 'utf8');
+  assert.match(html, /id="race-setup-lap-grid"/, 'Pre-race lap selector must exist on Race Setup screen');
+  assert.match(setupSrc, /LAP_IDS = Object.freeze\(\[1, 3, 5\]\)/, 'Lap selector must offer 1, 3, and 5 Laps');
+  assert.match(setupSrc, /let selectedLaps = 3;/, 'Default lap count must be 3');
   assert.match(html, /id="hud-lap-total"/, 'HUD lap display must update total laps dynamically');
 
   const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');

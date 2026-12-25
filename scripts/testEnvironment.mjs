@@ -646,22 +646,23 @@ runTest('11. Phase 4.5.4: Environment (Auto default) & Time (Cycle default) UI w
   const mainSrc = fs.readFileSync(new URL('../src/main.js', import.meta.url), 'utf8');
   const raceSrc = fs.readFileSync(new URL('../src/raceScene.js', import.meta.url), 'utf8');
 
-  // 1 & 2. Both selectors exist in Draw screen with CHOOSE WORLD & TIME labels and Auto & Cycle selected by default
-  assert.match(html, /id="environment-selector-label"[^>]*>CHOOSE WORLD</, 'Environment selector must have CHOOSE WORLD label');
-  assert.match(html, /id="time-selector-label"[^>]*>TIME</, 'Time selector must have TIME label');
-  assert.match(html, /id="environment-selector"/, 'Draw screen must include #environment-selector');
-  assert.match(html, /id="time-selector"/, 'Draw screen must include #time-selector');
-  assert.match(html, /id="difficulty-selector"/, 'Difficulty selector must remain intact');
-  assert.match(html, /id="lap-selector"/, 'Lap selector must remain intact');
+  // 1 & 2. Both selectors exist in Race Setup screen with WORLD & TIME OF DAY labels and Auto & Cycle selected by default
+  const setupSrc = fs.readFileSync(new URL('../src/raceSetup.js', import.meta.url), 'utf8');
+  assert.match(html, /id="race-setup-world-grid"/, 'Race Setup screen must include world selector #race-setup-world-grid');
+  assert.match(html, /id="race-setup-time-grid"/, 'Race Setup screen must include time selector #race-setup-time-grid');
+  assert.match(html, /id="race-setup-difficulty-grid"/, 'Race Setup screen must include difficulty selector #race-setup-difficulty-grid');
+  assert.match(html, /id="race-setup-lap-grid"/, 'Race Setup screen must include lap selector #race-setup-lap-grid');
 
-  for (const envVal of ['auto', 'alpine', 'desert', 'forest', 'coastal']) {
-    assert.match(html, new RegExp(`data-env="${envVal}"`), `Missing environment button data-env="${envVal}"`);
-  }
-  for (const timeVal of ['auto', 'day', 'night', 'cycle']) {
-    assert.match(html, new RegExp(`data-time="${timeVal}"`), `Missing time button data-time="${timeVal}"`);
-  }
-  assert.match(html, /class="diff-btn env-btn is-selected"\s+data-env="auto"[^>]*aria-checked="true"/, 'Environment must default to Auto');
-  assert.match(html, /class="diff-btn time-btn is-selected"\s+data-time="cycle"[^>]*aria-checked="true"/, 'Time must default to Cycle');
+  assert.match(setupSrc, /'alpine'/, 'World option Alpine Pass must exist');
+  assert.match(setupSrc, /'desert'/, 'World option Canyon Desert must exist');
+  assert.match(setupSrc, /'forest'/, 'World option Emerald Forest must exist');
+  assert.match(setupSrc, /'coastal'/, 'World option Coastal Circuit must exist');
+  assert.match(setupSrc, /'auto'/, 'Time option Auto must exist');
+  assert.match(setupSrc, /'day'/, 'Time option Day must exist');
+  assert.match(setupSrc, /'night'/, 'Time option Night must exist');
+  assert.match(setupSrc, /'cycle'/, 'Time option Cycle must exist');
+  assert.match(setupSrc, /let selectedWorld = 'auto'/, 'World must default to Auto');
+  assert.match(setupSrc, /let selectedTimeOfDay = 'cycle'/, 'Time must default to Cycle');
 
   // 3. Explicit environment selection is ALWAYS honored (never shifted by previousCombo) across all 4 biomes
   const track = buildTrack(makeOvalPoints());
@@ -697,12 +698,12 @@ runTest('11. Phase 4.5.4: Environment (Auto default) & Time (Cycle default) UI w
   assert.equal(rAuto.isCycle, false);
   track.dispose();
 
-  // 5, 7, 12, 13. main.js defaults, payload forwarding & Race Again non-reroll verification
-  assert.match(mainSrc, /let selectedEnvironment = 'auto';/, 'main.js must default selectedEnvironment to auto');
-  assert.match(mainSrc, /let selectedTimeOfDay = 'cycle';/, 'main.js must default selectedTimeOfDay to cycle');
-  assert.match(mainSrc, /environment:\s*normalizeEnvironmentSelection\(payload\.environment \?\? selectedEnvironment\)/);
-  assert.match(mainSrc, /timeOfDay:\s*normalizeTimeOfDaySelection\(payload\.timeOfDay \?\? selectedTimeOfDay\)/);
-  assert.match(mainSrc, /environment:\s*selectedEnvironment,\s*timeOfDay:\s*selectedTimeOfDay/);
+  // 5, 7, 12, 13. Race Setup defaults, COUNTDOWN payload forwarding & Race Again non-reroll verification
+  assert.match(setupSrc, /let selectedWorld = 'auto';/, 'Race Setup must default world to auto');
+  assert.match(setupSrc, /let selectedTimeOfDay = 'cycle';/, 'Race Setup must default time of day to cycle');
+  assert.match(mainSrc, /environment:\s*normalizeEnvironmentSelection\(\(payload && payload\.environment\) || \(raceConfig && raceConfig\.environment\) || 'auto'\)/);
+  assert.match(mainSrc, /timeOfDay:\s*normalizeTimeOfDaySelection\(\(payload && payload\.timeOfDay\) || \(raceConfig && raceConfig\.timeOfDay\) || 'cycle'\)/);
+  assert.match(mainSrc, /environment:\s*cfg\.environment,\s*timeOfDay:\s*cfg\.timeOfDay/);
 
   // Race Again calls raceScene.restartRace() which must NEVER re-resolve environment
   const restartMatch = raceSrc.match(/restartRace\(\)\s*\{[\s\S]*?this\.cameraRig\.reset\(\);/);

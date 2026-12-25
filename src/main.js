@@ -14,14 +14,74 @@ import {
   selectVehicle,
 } from './progression.js';
 import { CONFIG } from './config.js';
+import {
+  init as raceSetupInit,
+  show as raceSetupShow,
+  hide as raceSetupHide,
+  setContinueHandler as raceSetupSetContinue,
+  setBackHandler as raceSetupSetBack,
+} from './raceSetup.js';
 
 const STATE = {
   MENU: 'MENU',
+  RACE_SETUP: 'RACE_SETUP',
   DRAW: 'DRAW',
   COUNTDOWN: 'COUNTDOWN',
   RACE: 'RACE',
   FINISH: 'FINISH',
 };
+
+// --- Haptics (mobile touch feedback) ---------------------------------------
+// Feature-detected: navigator.vibrate() is available on Android Chrome/Firefox
+// but NOT on iOS Safari or desktop browsers. Disabled by default on unsupported
+// devices. User-toggleable via Settings (trackracer:haptics).
+const HAPTICS_STORAGE_KEY = 'trackracer:haptics';
+
+function readHapticsPreference() {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') {
+    return false;
+  }
+  try {
+    const raw = localStorage.getItem(HAPTICS_STORAGE_KEY);
+    if (raw === null) return true; // default ON on supported devices
+    return raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function writeHapticsPreference(enabled) {
+  try {
+    localStorage.setItem(HAPTICS_STORAGE_KEY, enabled ? 'true' : 'false');
+  } catch {
+    // localStorage unavailable — silently ignore
+  }
+}
+
+/**
+ * Trigger a short, subtle haptic pulse. No-op on unsupported devices or when
+ * haptics are disabled by the user. Never called inside the game loop — only
+ * on discrete user actions (button taps, garage swipes, race events).
+ * @param {number|number[]} ms - Milliseconds or pattern array for navigator.vibrate()
+ */
+function vibrate(ms) {
+  if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+  if (!hapticsEnabled) return;
+  try {
+    navigator.vibrate(ms);
+  } catch {
+    // Vibration API failure — silently ignore
+  }
+}
+
+let hapticsEnabled = readHapticsPreference();
+
+function setHapticsEnabled(enabled) {
+  hapticsEnabled = enabled;
+  writeHapticsPreference(enabled);
+}
+
+export { vibrate, hapticsEnabled, setHapticsEnabled };
 
 const SPEEDO_ARC_LEN = 273.3;
 const PLACE_LABELS = ['1st PLACE!', '2nd PLACE!', '3rd PLACE!', '4th PLACE', '5th PLACE'];
@@ -30,8 +90,71 @@ let currentState = STATE.MENU;
 let raceScene = null;
 let raceSceneSeq = 0;
 let lastRewardedRaceKey = null;
-let selectedDifficulty = normalizeDifficulty(CONFIG.bots.defaultDifficulty);
+let raceConfig = null;
+let cameFromRaceSetup = false;
 const playerProfile = loadProfile();
+
+// Fullscreen state — tracks whether a fullscreen request is pending/active.
+// Prevents repeated requests and allows re-requesting after the user exits.
+let _fullscreenRequested = false;
+
+// Request fullscreen on the document element so the entire game (canvas + HUD)
+// expands to fill the screen. Must be called from a user gesture.
+function requestFullscreen() {
+  if (_fullscreenRequested) return;
+  if (!document.documentElement.requestFullscreen) return;
+  _fullscreenRequested = true;
+  document.documentElement.requestFullscreen().catch(() => {
+    _fullscreenRequested = false;
+    // Fullscreen rejected — continue in windowed mode
+  });
+}
+
+export { requestFullscreen };
+
+// Exit fullscreen if active.
+function exitFullscreen() {
+  if (!document.exitFullscreen) return;
+  document.exitFullscreen().catch(() => {
+    // Ignore errors on exit
+  });
+}
+
+function handleFullscreenChange() {
+  _fullscreenRequested = !!document.fullscreenElement;
+  // Resize renderer/camera to match new viewport dimensions
+  if (raceScene) {
+    raceScene._handleResize();
+  }
+}
+
+function handleFullscreenError() {
+  _fullscreenRequested = false;
+  // Continue in windowed mode
+}
+
+document.addEventListener('fullscreenchange', handleFullscreenChange);
+document.addEventListener('fullscreenerror', handleFullscreenError);
+
+// Mobile portrait orientation guidance overlay.
+// Uses matchMedia with 'change' events (not the deprecated orientationchange
+// event) for robust cross-browser orientation detection.
+// Shows only on touch devices in portrait orientation; desktop (pointer: fine)
+// never matches regardless of viewport size.
+const _rotateOverlay = document.getElementById('rotate-overlay');
+const _portraitMedia = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+
+function _updateRotateOverlay() {
+  if (!_rotateOverlay) return;
+  if (_portraitMedia.matches) {
+    _rotateOverlay.classList.add('visible');
+  } else {
+    _rotateOverlay.classList.remove('visible');
+  }
+}
+
+_portraitMedia.addEventListener('change', _updateRotateOverlay);
+_updateRotateOverlay();
 
 // DRAW elements
 const drawScreen = document.getElementById('draw-screen');
@@ -44,18 +167,9 @@ const trackPreviewDesc = document.getElementById('track-preview-desc');
 const btnDrawBack = document.getElementById('btn-draw-back');
 const btnClear = document.getElementById('btn-clear');
 const btnRace = document.getElementById('btn-race');
-const difficultySelector = document.getElementById('difficulty-selector');
-const difficultyButtons = difficultySelector
-  ? Array.from(difficultySelector.querySelectorAll('.diff-btn'))
-  : [];
-const lapSelector = document.getElementById('lap-selector');
-const lapButtons = lapSelector ? Array.from(lapSelector.querySelectorAll('.lap-btn')) : [];
-const environmentSelector = document.getElementById('environment-selector');
-const environmentButtons = environmentSelector
-  ? Array.from(environmentSelector.querySelectorAll('.env-btn'))
-  : [];
-const timeSelector = document.getElementById('time-selector');
-const timeButtons = timeSelector ? Array.from(timeSelector.querySelectorAll('.time-btn')) : [];
+
+// RACE SETUP elements
+const raceSetupScreen = document.getElementById('race-setup-screen');
 
 // RACE / COUNTDOWN / FINISH elements
 const raceScreen = document.getElementById('race-screen');
@@ -464,22 +578,35 @@ const drawPad = new DrawPad(drawCanvas, {
   },
 });
 
-const menuScreen = new MenuScreen({
-  onPlay() {
-    audio.unlock();
-    setState(STATE.DRAW);
-  },
+  const menuScreen = new MenuScreen({
+    onPlay() {
+      audio.unlock();
+      requestFullscreen();
+      setState(STATE.RACE_SETUP);
+    },
   getProfile() {
     return playerProfile;
   },
   onSelectCosmetic(cosmeticId) {
-    if (selectCosmetic(playerProfile, cosmeticId)) {
+    const result = selectCosmetic(playerProfile, cosmeticId);
+    if (result.selected) {
       menuScreen.refreshProfile(playerProfile);
+      if (!result.saved) {
+        _showSaveNotice("Progress couldn't be saved. Your progress is available for this session only.");
+      } else {
+        _hideSaveNotice();
+      }
     }
   },
   onSelectVehicle(vehicleId) {
-    if (selectVehicle(playerProfile, vehicleId)) {
+    const result = selectVehicle(playerProfile, vehicleId);
+    if (result.selected) {
       menuScreen.refreshProfile(playerProfile);
+      if (!result.saved) {
+        _showSaveNotice("Progress couldn't be saved. Your progress is available for this session only.");
+      } else {
+        _hideSaveNotice();
+      }
     }
   },
   onSoundChange(enabled) {
@@ -504,6 +631,24 @@ const audio = new AudioManager({
   enabled: menuScreen.isSoundEnabled(),
   musicVolume: menuScreen.getMusicVolume(),
   sfxVolume: menuScreen.getSfxVolume(),
+});
+
+// Race Setup module initialization
+raceSetupInit({
+  onUiSound(kind) {
+    audio.unlock();
+    audio.playUi(kind);
+  },
+});
+raceSetupSetContinue((config) => {
+  raceConfig = config;
+  cameFromRaceSetup = true;
+  setState(STATE.DRAW, { raceConfig });
+});
+raceSetupSetBack(() => {
+  audio.unlock();
+  audio.playUi('back');
+  setState(STATE.MENU);
 });
 
 // Unlock Web Audio on first gesture AND recover cleanly if OS/browser suspends AudioContext later
@@ -558,7 +703,18 @@ function setState(nextState, payload) {
     audio.setAppState('MENU');
     raceScreen.hidden = true;
     drawScreen.hidden = true;
+    raceSetupScreen.hidden = true;
     menuScreen.show();
+    return;
+  }
+
+  if (nextState === STATE.RACE_SETUP) {
+    audio.setAppState('MENU');
+    menuScreen.hide();
+    raceScreen.hidden = true;
+    drawScreen.hidden = true;
+    raceSetupScreen.hidden = false;
+    raceSetupShow();
     return;
   }
 
@@ -566,8 +722,10 @@ function setState(nextState, payload) {
     audio.setAppState('DRAW');
     menuScreen.hide();
     raceScreen.hidden = true;
+    raceSetupScreen.hidden = true;
     drawScreen.hidden = false;
     drawPad.resize();
+
     // Warm-load ONLY the single selected player vehicle while drawing so Race frame 0 mounts synchronously
     loadVehicleTemplate(playerProfile.selectedVehicle);
     return;
@@ -596,10 +754,18 @@ function setState(nextState, payload) {
         { btnSteerLeft, btnSteerRight, btnPedalBrake, btnPedalGas },
         payload.points,
         {
-          difficulty: normalizeDifficulty(payload.difficulty || selectedDifficulty),
-          totalLaps: normalizeLapCount(payload.totalLaps ?? selectedLaps),
-          environment: normalizeEnvironmentSelection(payload.environment ?? selectedEnvironment),
-          timeOfDay: normalizeTimeOfDaySelection(payload.timeOfDay ?? selectedTimeOfDay),
+          difficulty: normalizeDifficulty(
+            (payload && payload.difficulty) || (raceConfig && raceConfig.difficulty) || CONFIG.bots.defaultDifficulty
+          ),
+          totalLaps: normalizeLapCount(
+            (payload && payload.totalLaps) || (raceConfig && raceConfig.totalLaps) || CONFIG.totalLaps
+          ),
+          environment: normalizeEnvironmentSelection(
+            (payload && payload.environment) || (raceConfig && raceConfig.environment) || 'auto'
+          ),
+          timeOfDay: normalizeTimeOfDaySelection(
+            (payload && payload.timeOfDay) || (raceConfig && raceConfig.timeOfDay) || 'cycle'
+          ),
           cosmetic: getCosmeticById(playerProfile.selectedCosmetic),
           vehicleId: playerProfile.selectedVehicle,
           onPhaseChange(phase) {
@@ -623,6 +789,7 @@ function setState(nextState, payload) {
           onCountdownStep(step) {
             updateCountdownUI(step);
             audio.playCountdown(step);
+            if (step === 'GO') vibrate(35);
           },
           onDriveAudio(dt, speedRatio, accel, boosting, airborne, skidActive, skidIntensity, cornerLoad, brake) {
             audio.updateDrive(
@@ -651,6 +818,10 @@ function setState(nextState, payload) {
           },
           onCollision(tier, severity) {
             audio.playCollision(tier, severity);
+            // Haptic feedback scaled to impact severity (light/medium/heavy)
+            if (tier === 'heavy') vibrate(80);
+            else if (tier === 'medium') vibrate(45);
+            else if (tier === 'light') vibrate(20);
           },
           onLapComplete(lap, totalLaps) {
             audio.playLap(lap, totalLaps);
@@ -669,7 +840,11 @@ function setState(nextState, payload) {
           },
           onLapChange(lap, totalLaps) {
             hudLapNum.textContent = String(lap);
-            if (hudLapTotal) hudLapTotal.textContent = String(totalLaps || selectedLaps);
+            if (hudLapTotal) {
+              hudLapTotal.textContent = String(
+                totalLaps || (raceConfig && raceConfig.totalLaps) || CONFIG.totalLaps
+              );
+            }
           },
           onRankChange(rank) {
             hudPosNum.textContent = String(rank);
@@ -705,6 +880,11 @@ function setState(nextState, payload) {
               lastRewardedRaceKey = raceKey;
               progSummary = applyRaceResultToProfile(playerProfile, result);
               menuScreen.refreshProfile(playerProfile);
+              if (progSummary && !progSummary.saved) {
+        _showSaveNotice("Progress couldn't be saved. Your progress is available for this session only.");
+              } else {
+                _hideSaveNotice();
+              }
             }
             const commentary = selectResultCommentary(result, { lastMessage: lastFinishCommentary });
             lastFinishCommentary = commentary.text;
@@ -716,6 +896,12 @@ function setState(nextState, payload) {
               // Live trailing-bot standings update ONLY — never re-apply progression rewards
               showFinishUI(result, true, null);
             }
+          },
+          onPause() {
+            audio.pause();
+          },
+          onResume() {
+            audio.resume();
           },
         },
       );
@@ -731,7 +917,12 @@ btnDrawBack.addEventListener('click', () => {
   if (currentState !== STATE.DRAW) return;
   audio.unlock();
   audio.playUi('back');
-  setState(STATE.MENU);
+  if (cameFromRaceSetup) {
+    cameFromRaceSetup = false;
+    setState(STATE.RACE_SETUP);
+  } else {
+    setState(STATE.MENU);
+  }
 });
 
 btnClear.addEventListener('click', () => {
@@ -741,116 +932,6 @@ btnClear.addEventListener('click', () => {
   drawPad.clear();
 });
 
-function setSelectedDifficulty(nextDifficulty) {
-  selectedDifficulty = normalizeDifficulty(nextDifficulty);
-  for (let i = 0; i < difficultyButtons.length; i += 1) {
-    const btn = difficultyButtons[i];
-    const isSelected = btn.dataset.difficulty === selectedDifficulty;
-    btn.classList.toggle('is-selected', isSelected);
-    btn.setAttribute('aria-checked', String(isSelected));
-  }
-}
-
-setSelectedDifficulty(selectedDifficulty);
-
-for (let i = 0; i < difficultyButtons.length; i += 1) {
-  const btn = difficultyButtons[i];
-  btn.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-  });
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (currentState !== STATE.DRAW) return;
-    audio.unlock();
-    audio.playUi('click');
-    setSelectedDifficulty(btn.dataset.difficulty);
-  });
-}
-
-let selectedLaps = CONFIG.totalLaps;
-
-function setSelectedLaps(nextLaps) {
-  selectedLaps = normalizeLapCount(nextLaps);
-  for (let i = 0; i < lapButtons.length; i += 1) {
-    const btn = lapButtons[i];
-    const isSelected = Number(btn.dataset.laps) === selectedLaps;
-    btn.classList.toggle('is-selected', isSelected);
-    btn.setAttribute('aria-checked', String(isSelected));
-  }
-}
-
-setSelectedLaps(selectedLaps);
-
-for (let i = 0; i < lapButtons.length; i += 1) {
-  const btn = lapButtons[i];
-  btn.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-  });
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (currentState !== STATE.DRAW) return;
-    audio.unlock();
-    audio.playUi('click');
-    setSelectedLaps(btn.dataset.laps);
-  });
-}
-
-let selectedEnvironment = 'auto';
-
-function setSelectedEnvironment(nextEnv) {
-  selectedEnvironment = normalizeEnvironmentSelection(nextEnv);
-  for (let i = 0; i < environmentButtons.length; i += 1) {
-    const btn = environmentButtons[i];
-    const isSelected = btn.dataset.env === selectedEnvironment;
-    btn.classList.toggle('is-selected', isSelected);
-    btn.setAttribute('aria-checked', String(isSelected));
-  }
-}
-
-setSelectedEnvironment(selectedEnvironment);
-
-for (let i = 0; i < environmentButtons.length; i += 1) {
-  const btn = environmentButtons[i];
-  btn.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-  });
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (currentState !== STATE.DRAW) return;
-    audio.unlock();
-    audio.playUi('click');
-    setSelectedEnvironment(btn.dataset.env);
-  });
-}
-
-let selectedTimeOfDay = 'cycle';
-
-function setSelectedTimeOfDay(nextTime) {
-  selectedTimeOfDay = normalizeTimeOfDaySelection(nextTime);
-  for (let i = 0; i < timeButtons.length; i += 1) {
-    const btn = timeButtons[i];
-    const isSelected = btn.dataset.time === selectedTimeOfDay;
-    btn.classList.toggle('is-selected', isSelected);
-    btn.setAttribute('aria-checked', String(isSelected));
-  }
-}
-
-setSelectedTimeOfDay(selectedTimeOfDay);
-
-for (let i = 0; i < timeButtons.length; i += 1) {
-  const btn = timeButtons[i];
-  btn.addEventListener('pointerdown', (event) => {
-    event.stopPropagation();
-  });
-  btn.addEventListener('click', (event) => {
-    event.stopPropagation();
-    if (currentState !== STATE.DRAW) return;
-    audio.unlock();
-    audio.playUi('click');
-    setSelectedTimeOfDay(btn.dataset.time);
-  });
-}
-
 btnRace.addEventListener('click', () => {
   if (currentState !== STATE.DRAW) return;
   const status = drawPad.validate();
@@ -858,14 +939,22 @@ btnRace.addEventListener('click', () => {
 
   audio.unlock();
   audio.playUi('confirm');
+  vibrate(15);
   const normalizedPoints = drawPad.getNormalizedPoints(CONFIG.trackWorldSize);
+  const cfg = raceConfig || {
+    difficulty: normalizeDifficulty(CONFIG.bots.defaultDifficulty),
+    totalLaps: CONFIG.totalLaps,
+    environment: 'auto',
+    timeOfDay: 'cycle',
+  };
   setState(STATE.COUNTDOWN, {
     points: normalizedPoints,
-    difficulty: selectedDifficulty,
-    totalLaps: selectedLaps,
-    environment: selectedEnvironment,
-    timeOfDay: selectedTimeOfDay,
+    difficulty: cfg.difficulty,
+    totalLaps: cfg.totalLaps,
+    environment: cfg.environment,
+    timeOfDay: cfg.timeOfDay,
   });
+  requestFullscreen();
 });
 
 // RACE HUD buttons — stop pointer propagation so tapping HUD never triggers steering
@@ -878,6 +967,8 @@ btnRaceExit.addEventListener('click', (event) => {
   event.stopPropagation();
   audio.unlock();
   audio.playUi('back');
+  vibrate(12);
+  requestFullscreen();
   setState(STATE.DRAW);
 });
 
@@ -895,8 +986,10 @@ btnRaceAgain.addEventListener('click', () => {
   finishActionLocked = true;
   audio.unlock();
   audio.playUi('confirm');
+  vibrate(15);
   if (finishBanner) finishBanner.hidden = true;
   setState(STATE.COUNTDOWN);
+  requestFullscreen();
 });
 
 btnDrawNew.addEventListener('click', () => {
@@ -904,6 +997,8 @@ btnDrawNew.addEventListener('click', () => {
   finishActionLocked = true;
   audio.unlock();
   audio.playUi('back');
+  vibrate(12);
+  requestFullscreen();
   setState(STATE.DRAW);
   drawPad.clear();
 });
@@ -914,9 +1009,53 @@ if (btnFinishMenu) {
     finishActionLocked = true;
     audio.unlock();
     audio.playUi('back');
+    vibrate(12);
+    requestFullscreen();
     setState(STATE.MENU);
   });
 }
 
 // App always boots into MENU
 setState(STATE.MENU);
+
+// Startup loading overlay: hide once essential initialization is complete.
+// Essential startup = module imports, MenuScreen + MenuWorld construction,
+// WebGL renderer (or fallback), procedural menu-world build, menu visibility.
+// Optional background assets (scenery GLBs, improved textures) continue loading
+// asynchronously and do not gate the menu.
+const _loadingScreen = document.getElementById('loading-screen');
+
+function _setLoadingStatus(message) {
+  const el = document.getElementById('loading-status');
+  if (el) el.textContent = message;
+}
+
+function _hideLoadingScreen() {
+  if (_loadingScreen) {
+    _loadingScreen.hidden = true;
+  }
+}
+
+// Safety timeout: never leave the player stuck on the loading screen.
+setTimeout(_hideLoadingScreen, 5000);
+
+_setLoadingStatus('Getting things ready…');
+_hideLoadingScreen();
+
+// Save failure notification: non-blocking, deduplicated, does not interrupt gameplay.
+const _saveNotice = document.getElementById('save-notice');
+let _lastSaveNotice = '';
+
+function _showSaveNotice(message) {
+  if (!_saveNotice) return;
+  if (message === _lastSaveNotice) return;
+  _lastSaveNotice = message;
+  _saveNotice.textContent = message;
+  _saveNotice.hidden = false;
+}
+
+function _hideSaveNotice() {
+  if (!_saveNotice) return;
+  _saveNotice.hidden = true;
+  _lastSaveNotice = '';
+}

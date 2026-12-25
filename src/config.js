@@ -400,7 +400,7 @@ export const CONFIG = {
   // Camera rig (follows CAR position & heading; offsets in car-local space where car faces -Z)
   camera: {
     chase: {
-      offset: { x: 0, y: 2.38, z: 4.25 }, // Micro-tuned closer arcade chase framing (was 4.55)
+      offset: { x: 0, y: 2.25, z: 4.25 }, // Micro-tuned closer arcade chase framing (was 4.55)
       lookAhead: 13.5,                    // Aim smoothly down the road so car sits in lower-middle of screen
       posLerp: 12.8,                      // Crisp, connected chase follow without lag or snapping
       lookLerp: 15.0,                     // Responsive look-target follow rate
@@ -413,6 +413,17 @@ export const CONFIG = {
       reverseOrbitExitRate: 3.4,          // Critically-damped return frequency back behind car (rad/s; was 5.8)
       reverseLookAhead: 8.0,              // Look distance past rear of car while reversing (units)
     },
+    // Mobile-only chase framing: on small landscape viewports the player car
+    // occupies less of the screen, so the chase camera sits slightly closer.
+    // Desktop (1920x1080) and non-chase modes are unaffected.
+    chaseMobileOffsetZ: 2.3,              // Closer chase distance on small mobile landscape (was 3.0)
+    chaseMobileMaxHeight: 540,            // Viewport height at/below which mobile chase framing applies
+    // Mobile-only camera profile (landscape, small viewports only).
+    // Desktop (1920x1080) and non-chase modes are unaffected.
+    chaseMobileFovMax: 66,                // Mobile max speed vertical FOV (desktop reaches 73)
+    chaseMobileBoostFovBonus: 4,          // Mobile boost-pad FOV bonus (desktop 8)
+    chaseMobileLookAhead: 14,             // Mobile look-ahead distance (desktop 13.5)
+    chaseMobileOffsetY: 1.75,             // Mobile camera height, closer to trunk (desktop 2.38)
     hood: {
       offset: { x: 0, y: 1.15, z: -0.5 }, // Mounted at the hood looking forward
       lookAhead: 20,                      // Distance ahead along car heading

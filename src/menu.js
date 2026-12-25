@@ -5,6 +5,7 @@ import { formatRaceTime } from './raceResults.js';
 import { DEFAULT_VEHICLE_ID, VEHICLE_CATALOG, getVehicleById } from './vehicleCatalog.js';
 import { applyVehiclePaintTint, createVehicleVisual, disposeVehicleVisual } from './vehicleLoader.js';
 import { MenuWorld } from './menuWorld.js';
+import { requestFullscreen, vibrate, hapticsEnabled, setHapticsEnabled } from './main.js';
 
 const SOUND_STORAGE_KEY = 'trackracer:sound';
 const MUSIC_VOL_STORAGE_KEY = 'trackracer:musicVolume';
@@ -360,6 +361,7 @@ export class MenuScreen {
     this.btnPrevCar = document.getElementById('garage-prev-car');
     this.btnNextCar = document.getElementById('garage-next-car');
     this.garagePreviewCanvas = document.getElementById('garage-preview-canvas');
+    this.showroomSpecPanel = document.getElementById('showroom-spec-panel');
     this.showroomBottomBar = document.getElementById('showroom-bottom-bar');
     this.garageCarClass = document.getElementById('garage-car-class');
     this.garageCarName = document.getElementById('garage-car-name');
@@ -377,6 +379,7 @@ export class MenuScreen {
     this.settingsModal = document.getElementById('modal-settings');
     this.helpModal = document.getElementById('modal-help');
     this.btnSoundToggle = document.getElementById('btn-sound-toggle');
+    this.btnHapticsToggle = document.getElementById('btn-haptics-toggle');
     this.soundStateLabel = document.getElementById('sound-state-label');
     this.soundIconOn = document.getElementById('icon-sound-on');
     this.soundIconOff = document.getElementById('icon-sound-off');
@@ -401,6 +404,7 @@ export class MenuScreen {
     if (this.btnProfile && this.profileModal) {
       this.btnProfile.addEventListener('click', () => {
         if (this.onUiSound) this.onUiSound('click');
+        requestFullscreen();
         const prof = this.getProfile ? this.getProfile() : null;
         if (prof) {
           this._previewVehicleId = prof.selectedVehicle || DEFAULT_VEHICLE_ID;
@@ -432,21 +436,46 @@ export class MenuScreen {
 
     this.btnSettings.addEventListener('click', () => {
       if (this.onUiSound) this.onUiSound('click');
+      vibrate(12);
+      requestFullscreen();
       this._openModal(this.settingsModal);
     });
 
     this.btnHelp.addEventListener('click', () => {
       if (this.onUiSound) this.onUiSound('click');
+      vibrate(12);
+      requestFullscreen();
       this._openModal(this.helpModal);
     });
 
-    this.btnSoundToggle.addEventListener('click', () => {
+this.btnSoundToggle.addEventListener('click', () => {
       this.soundEnabled = !this.soundEnabled;
       writeSoundPreference(this.soundEnabled);
       this._syncSoundUI();
-      if (this.onSoundChange) this.onSoundChange(this.soundEnabled);
+      vibrate(10);
       if (this.soundEnabled && this.onUiSound) this.onUiSound('toggle');
     });
+
+    // Haptics toggle — hidden on unsupported devices (iOS, desktop)
+    if (this.btnHapticsToggle) {
+      const hapticsLabel = document.getElementById('haptics-state-label');
+      if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
+        this.btnHapticsToggle.hidden = false;
+        this.btnHapticsToggle.setAttribute('aria-pressed', String(hapticsEnabled));
+        this.btnHapticsToggle.classList.toggle('is-off', !hapticsEnabled);
+        if (hapticsLabel) hapticsLabel.textContent = hapticsEnabled ? 'Haptics: ON' : 'Haptics: OFF';
+      } else {
+        this.btnHapticsToggle.hidden = true;
+      }
+      this.btnHapticsToggle.addEventListener('click', () => {
+        const next = !hapticsEnabled;
+        setHapticsEnabled(next);
+        this.btnHapticsToggle.setAttribute('aria-pressed', String(next));
+        this.btnHapticsToggle.classList.toggle('is-off', !next);
+        if (hapticsLabel) hapticsLabel.textContent = next ? 'Haptics: ON' : 'Haptics: OFF';
+        vibrate(next ? 15 : 0);
+      });
+    }
 
     if (this.sliderMusicVolume) {
       this.sliderMusicVolume.addEventListener('input', () => {
@@ -473,6 +502,7 @@ export class MenuScreen {
     closeButtons.forEach((btn) => {
       btn.addEventListener('click', () => {
         if (this.onUiSound) this.onUiSound('back');
+        vibrate(10);
         this.closeModals();
       });
     });
@@ -528,6 +558,49 @@ export class MenuScreen {
         },
         { passive: false },
       );
+    }
+
+    // Horizontal swipe navigation on the garage spec panel (mobile touch only)
+    // Cycles through vehicles without interfering with 3D canvas orbit drag.
+    // Uses pointer events (works for touch and pen) with threshold-based detection.
+    if (this.showroomSpecPanel) {
+      let _swipeStartX = 0;
+      let _swipeStartY = 0;
+      let _swipeStartTime = 0;
+
+      const onSwipeDown = (event) => {
+        if (!this.profileModal || this.profileModal.hidden) return;
+        _swipeStartX = event.clientX;
+        _swipeStartY = event.clientY;
+        _swipeStartTime = performance.now();
+      };
+
+      const onSwipeEnd = (event) => {
+        if (!this.profileModal || this.profileModal.hidden) return;
+        const now = performance.now();
+        const elapsed = now - _swipeStartTime;
+        const dx = event.clientX - _swipeStartX;
+        const dy = event.clientY - _swipeStartY;
+        // Swipe: horizontal movement > 40px, vertical < 1.5x horizontal, under 500ms
+        if (
+          elapsed < 500 &&
+          Math.abs(dx) > 40 &&
+          Math.abs(dy) < Math.abs(dx) * 1.5
+        ) {
+          event.preventDefault();
+          this._stepPreviewVehicle(dx > 0 ? 1 : -1);
+        }
+      };
+
+      const onSwipeCancel = () => {
+        _swipeStartX = 0;
+        _swipeStartY = 0;
+        _swipeStartTime = 0;
+      };
+
+      this.showroomSpecPanel.addEventListener('pointerdown', onSwipeDown, { passive: true });
+      this.showroomSpecPanel.addEventListener('pointerup', onSwipeEnd, { passive: false });
+      this.showroomSpecPanel.addEventListener('pointercancel', onSwipeCancel);
     }
 
     // Keep full-screen showroom crisp on viewport resize
@@ -631,6 +704,7 @@ export class MenuScreen {
         card.append(accent, nm, sub);
         card.addEventListener('click', () => {
           if (this.onUiSound) this.onUiSound('click');
+          vibrate(10);
           this._previewVehicleId = veh.id;
           this.refreshProfile(profile);
         });
@@ -720,6 +794,7 @@ export class MenuScreen {
     const idx = Math.max(0, VEHICLE_CATALOG.findIndex((v) => v.id === this._previewVehicleId));
     const nextIdx = (idx + delta + VEHICLE_CATALOG.length) % VEHICLE_CATALOG.length;
     this._previewVehicleId = VEHICLE_CATALOG[nextIdx].id;
+    vibrate(10);
     if (this.onUiSound) this.onUiSound('click');
     if (this.getProfile) {
       this.refreshProfile(this.getProfile());
